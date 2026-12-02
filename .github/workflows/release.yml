@@ -1,0 +1,75 @@
+name: Release packages
+
+# Runs when a maintainer pushes a version tag (v0.1.0, ...). Publishing uses trusted
+# publishing (short-lived OIDC tokens), so there are no long-lived PyPI or npm tokens
+# stored in this repo to steal. The "release" environment requires a maintainer to approve.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install --require-hashes --no-deps -r tools/requirements.txt
+      - run: python tools/validate.py
+      - run: SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) python tools/build.py
+      - run: PYTHONPATH=packages/python/src python -m pytest -q tests packages/python/tests
+      - name: Build Python package
+        run: |
+          pip install build==1.6.1
+          cp LICENSE packages/python/LICENSE
+          python -m build packages/python --outdir out/python
+      - name: Pack JS package
+        run: |
+          cp LICENSE packages/js/LICENSE
+          mkdir -p out/js && cd packages/js && npm pack --pack-destination ../../out/js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: out/
+
+  publish-pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: out/python/
+
+  publish-npm:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out/
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+      - name: Publish with provenance (npm trusted publishing)
+        run: |
+          npm install -g npm@11
+          npm publish out/js/*.tgz --provenance --access public

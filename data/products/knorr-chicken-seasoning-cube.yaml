@@ -1,0 +1,15 @@
+name: Knorr Chicken Seasoning Cube
+brand: Knorr
+manufacturer: Unilever
+category: seasoning
+size:
+  amount: 8
+  unit: g
+barcodes: []
+aliases:
+- name: Knorr cube
+sold_in:
+- NG
+- GH
+images: []
+verified: false

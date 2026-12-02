@@ -1,0 +1,31 @@
+name: Add a barcode
+description: Add the barcode from a real pack to a product's record.
+title: "Barcode: "
+labels: ["barcode"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The easiest way to fill this in is the form on the ShelfLib site, which checks the number and sends you here with everything ready.
+        Only send a number you copied from a real pack of this product, in this size. A wrong barcode puts the wrong product on someone's receipt.
+  - type: input
+    id: product
+    attributes:
+      label: Product
+      description: "The slug of the record, as in data/products/<slug>.yaml. Example: gino-tomato-paste-70g"
+    validations:
+      required: true
+  - type: input
+    id: barcode
+    attributes:
+      label: Barcode
+      description: The number printed under the bars, digits only. 8, 12, 13 or 14 digits.
+    validations:
+      required: true
+  - type: checkboxes
+    id: where
+    attributes:
+      label: Where the number comes from
+      options:
+        - label: I copied it from a real pack of this product, in this size. I agree to release my contribution under CC0.
+          required: true

@@ -1,0 +1,44 @@
+{
+  "name": "shelflib",
+  "version": "0.1.0",
+  "description": "Open catalogue of shop products with barcodes and freely reusable pack photos, for POS, inventory and ordering apps.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./data/products.json": "./data/products.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "data/products.js",
+    "data/products.json",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "barcode",
+    "ean",
+    "gtin",
+    "inventory",
+    "pos",
+    "products",
+    "africa",
+    "dataset"
+  ],
+  "license": "MIT",
+  "author": "Talvane",
+  "homepage": "https://github.com/TalvaneHQ/shelflib",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TalvaneHQ/shelflib.git",
+    "directory": "packages/js"
+  }
+}

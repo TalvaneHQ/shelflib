@@ -1,0 +1,94 @@
+# Contributing to ShelfLib
+
+Thank you for helping. All you need is a pack in your hand. The site has a form for each job
+and checks your answers as you type: https://talvanehq.github.io/shelflib/#/contribute
+
+The jobs, most needed first:
+
+1. **Add a barcode** to a product that has none.
+2. **Add a photo** of the front of a pack.
+3. **Add a product** that is missing.
+4. **Check a record** against a real pack.
+
+## The rules that matter most
+
+- **Every barcode comes from a real pack** of that product, in that size. Never from a
+  website, a spreadsheet or memory. A wrong barcode puts the wrong product on someone's receipt.
+- **One record is one product in one size.** A 70 g and a 120 g pack are two records, with
+  different barcodes.
+- **Photos are your own**, of a real pack. Not from shop or brand websites, Google Images,
+  Unsplash, Pexels or Instagram, and never AI-generated.
+- **Nothing copied from Open Food Facts.** It is a great project, but its licence would follow
+  its data into ShelfLib and end the "use it freely" promise.
+
+## Adding a product by hand
+
+Create `data/products/<slug>.yaml`. The slug is the name in lowercase with dashes, then the
+size: `gino-tomato-paste-70g.yaml`.
+
+```yaml
+name: Gino Tomato Paste
+brand: Gino
+category: canned-food          # one of data/categories.yaml
+size:
+  amount: 70
+  unit: g                      # g, kg, ml, cl, l, pcs, sheets or m
+barcodes: ["6151234567890"]    # quoted, digits only, from a real pack
+aliases:
+  - name: Gino sachet
+sold_in: [NG, GH]              # countries where this exact pack is on shelves
+tags: [sachet]
+images: []
+verified: false
+```
+
+Only `name` and `category` are required. Open a pull request; the checks say exactly what to
+fix if anything is wrong, including a barcode whose last digit does not match.
+
+## Adding a photo by hand
+
+1. Put the file in `data/images/<slug>/`, named like `gino-tomato-paste-70g-1.jpg`. JPEG, PNG
+   or WebP, at least 400px on the shortest side, under 10 MB.
+2. Add it to the product's file:
+
+```yaml
+images:
+  - file: gino-tomato-paste-70g-1.jpg
+    license: CC0-1.0
+    kind: photo                # photo or illustration
+    credit: Ama K.
+    alt: Front of a 70 g sachet of Gino Tomato Paste
+```
+
+The build removes all hidden data from photos (including GPS location), so it's safe to send
+straight from your phone.
+
+By contributing you agree to release your work under CC0 (see `DATA_LICENSE.md`).
+
+## For maintainers: accepting a barcode or a photo
+
+Barcodes and photos sent through the site arrive as issues titled "Barcode: ..." or
+"Photo: ...".
+
+- **Barcode:** the form has already checked the digits. Check that the product and size are
+  right and that the contributor ticked the box. Then add the `accept-barcode` label.
+- **Photo:** look at the image. Check that it is a real pack of this product and size, taken
+  by the contributor. Then add the `accept-photo` label.
+
+Within a few minutes the change is in the catalogue, the issue is closed with a thank-you, and
+the site and API show it. If something is wrong, the issue gets a comment saying what to fix
+and the label is removed. To turn one down, close the issue as "not planned" with a reason.
+
+## Working on the code
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install --require-hashes --no-deps -r tools/requirements.txt
+python tools/validate.py
+python tools/build.py
+PYTHONPATH=packages/python/src pytest -q tests packages/python/tests
+node --test packages/js/test.mjs
+```
+
+Please read `SECURITY.md` before changing anything in `tools/` or in the packages' online
+lookup.

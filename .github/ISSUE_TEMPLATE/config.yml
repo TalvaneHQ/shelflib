@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Add a product
+    url: https://talvanehq.github.io/shelflib/#/contribute/product
+    about: Use the form on the ShelfLib site. It checks the details and opens a pull request for you.
+  - name: Report a security problem
+    url: https://github.com/TalvaneHQ/shelflib/security/advisories/new
+    about: Please report security problems privately, not as a public issue.

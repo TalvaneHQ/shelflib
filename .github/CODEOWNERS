@@ -1,0 +1,6 @@
+# Every change needs a maintainer's review. Tooling, CI and packages need a core maintainer.
+*                     @TalvaneHQ/shelflib-maintainers
+/tools/               @TalvaneHQ/shelflib-core
+/.github/             @TalvaneHQ/shelflib-core
+/packages/            @TalvaneHQ/shelflib-core
+/schema/              @TalvaneHQ/shelflib-core

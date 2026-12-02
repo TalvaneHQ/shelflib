@@ -1,0 +1,14 @@
+name: Malta Guinness
+brand: Malta Guinness
+category: malt-energy
+size:
+  amount: 33
+  unit: cl
+barcodes: []
+sold_in:
+- NG
+- GH
+tags:
+- can
+images: []
+verified: false

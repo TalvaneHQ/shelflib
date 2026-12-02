@@ -1,0 +1,67 @@
+name: Add a photo
+description: Give a photo of a product's pack to the catalogue.
+title: "Photo: "
+labels: ["photo"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The easiest way to fill this in is the form on the ShelfLib site, which sends you here with everything ready.
+        Only send an image you have the right to give away. We cannot accept pictures from shop or brand websites, Google Images, Instagram, Unsplash or Pexels, or AI-generated pack images.
+  - type: input
+    id: product
+    attributes:
+      label: Product
+      description: "The slug of the record, as in data/products/<slug>.yaml. Example: gino-tomato-paste-70g"
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of image
+      options:
+        - photo
+        - illustration
+    validations:
+      required: true
+  - type: dropdown
+    id: license
+    attributes:
+      label: Licence
+      description: Choose CC0-1.0 for an image you made yourself.
+      options:
+        - CC0-1.0
+        - public-domain
+    validations:
+      required: true
+  - type: input
+    id: source_url
+    attributes:
+      label: Source page
+      description: Only for an image you found online. The https link to the page that states its licence.
+  - type: input
+    id: credit
+    attributes:
+      label: Credit
+      description: The name to show as the author.
+    validations:
+      required: true
+  - type: input
+    id: alt
+    attributes:
+      label: What the image shows
+      description: "For people who cannot see it. Example: Front of a 70 g pack of Indomie Chicken."
+  - type: textarea
+    id: image
+    attributes:
+      label: Image
+      description: Drag the file into this box or paste it, and wait for the upload to finish. JPEG, PNG or WebP, at least 400 pixels on the shortest side, under 10 MB.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rights
+    attributes:
+      label: Your right to share it
+      options:
+        - label: I took this photo of a real pack myself, or its source page states it is CC0 or public domain. I agree to release my contribution under CC0.
+          required: true

@@ -1,0 +1,15 @@
+name: Indomie Instant Noodles Onion Chicken Flavour
+brand: Indomie
+manufacturer: Dufil Prima Foods
+category: pasta-noodles
+size:
+  amount: 70
+  unit: g
+barcodes: []
+aliases:
+- name: Indomie Onion Chicken
+sold_in:
+- NG
+- GH
+images: []
+verified: false

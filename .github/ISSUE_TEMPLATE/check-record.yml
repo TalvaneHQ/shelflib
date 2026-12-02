@@ -1,0 +1,35 @@
+name: Check or correct a record
+description: Confirm that a record is right, or say what should change.
+title: "Checked: "
+labels: ["record-check"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The easiest way to fill this in is the form on the ShelfLib site, which sends you here with everything ready.
+  - type: input
+    id: product
+    attributes:
+      label: Product
+      description: "The slug of the record, as in data/products/<slug>.yaml. Example: gino-tomato-paste-70g"
+    validations:
+      required: true
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: Is the record right?
+      options:
+        - It matches the pack
+        - Something needs changing
+    validations:
+      required: true
+  - type: textarea
+    id: changes
+    attributes:
+      label: What should change
+      description: Leave empty if everything is right. Plain text only.
+  - type: input
+    id: knowledge
+    attributes:
+      label: Where you checked it
+      description: "Optional. Example: a pack bought this week; I run a provision shop."

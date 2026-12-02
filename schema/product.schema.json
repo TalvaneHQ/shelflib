@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://talvanehq.github.io/shelflib/schema/product.schema.json",
+  "title": "ShelfLib product record",
+  "description": "One product, in one size. Stored as data/products/<slug>.yaml. The slug comes from the file name, never from the file contents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "category"],
+  "properties": {
+    "name": {
+      "description": "The product as a shopper would say it, including flavour or variant. Plain text.",
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 100
+    },
+    "brand": {
+      "description": "The brand on the pack. Leave out for unbranded goods.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "manufacturer": {
+      "description": "The company that makes or bottles it, if known.",
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 80
+    },
+    "category": {
+      "description": "Must be one of the keys in data/categories.yaml.",
+      "type": "string",
+      "pattern": "^[a-z]+(-[a-z]+)*$",
+      "maxLength": 40
+    },
+    "size": {
+      "description": "Net quantity of one item, as printed on the pack.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "unit"],
+      "properties": {
+        "amount": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 },
+        "unit": { "enum": ["g", "kg", "ml", "cl", "l", "pcs", "sheets", "m"] }
+      }
+    },
+    "pack_count": {
+      "description": "For multipacks: how many items are in the pack (6 for a six-pack).",
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 1000
+    },
+    "barcodes": {
+      "description": "GTIN numbers printed under the barcode: EAN-8, UPC-A, EAN-13 or GTIN-14. Digits only.",
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^([0-9]{8}|[0-9]{12,14})$" }
+    },
+    "aliases": {
+      "description": "Other names shoppers and shopkeepers use.",
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "language": { "type": "string", "minLength": 2, "maxLength": 40 }
+        }
+      }
+    },
+    "sold_in": {
+      "description": "ISO 3166-1 alpha-2 codes of countries where this exact product is on shelves.",
+      "type": "array",
+      "maxItems": 60,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z]{2}$" }
+    },
+    "description": {
+      "description": "One plain sentence, only if the name does not say enough. No HTML or Markdown.",
+      "type": "string",
+      "maxLength": 300
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 30 }
+    },
+    "images": {
+      "description": "Image files live in data/images/<slug>/. The first image is the main one, ideally the front of the pack.",
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "license", "kind", "credit"],
+        "properties": {
+          "file": {
+            "description": "File name only, inside data/images/<slug>/.",
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*\\.(jpg|jpeg|png|webp)$",
+            "maxLength": 80
+          },
+          "license": { "enum": ["CC0-1.0", "public-domain"] },
+          "kind": {
+            "description": "photo = a real photo of the pack. AI-generated pack images are not accepted: they invent packaging.",
+            "enum": ["photo", "illustration"]
+          },
+          "credit": { "type": "string", "minLength": 2, "maxLength": 80 },
+          "source_url": { "type": "string", "maxLength": 300 },
+          "alt": { "type": "string", "maxLength": 160 }
+        }
+      }
+    },
+    "verified": {
+      "description": "True once a maintainer has checked the record against a real pack.",
+      "type": "boolean"
+    }
+  }
+}

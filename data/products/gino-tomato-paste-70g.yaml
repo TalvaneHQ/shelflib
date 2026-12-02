@@ -1,0 +1,14 @@
+name: Gino Tomato Paste
+brand: Gino
+category: canned-food
+size:
+  amount: 70
+  unit: g
+barcodes: []
+sold_in:
+- NG
+- GH
+tags:
+- sachet
+images: []
+verified: false

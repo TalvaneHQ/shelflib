@@ -1,0 +1,13 @@
+name: Voltic Natural Mineral Water
+brand: Voltic
+category: water
+size:
+  amount: 500
+  unit: ml
+barcodes: []
+aliases:
+- name: Voltic
+sold_in:
+- GH
+images: []
+verified: false

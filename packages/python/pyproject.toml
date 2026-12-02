@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shelflib"
+version = "0.1.0"
+description = "Open catalogue of shop products with barcodes and freely reusable pack photos, for POS, inventory and ordering apps."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Talvane" }]
+keywords = ["barcode", "ean", "gtin", "inventory", "pos", "products", "nigeria", "ghana"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Typing :: Typed",
+  "Topic :: Database",
+]
+# No runtime dependencies on purpose: nothing extra to audit or to be hijacked.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/TalvaneHQ/shelflib"
+Issues = "https://github.com/TalvaneHQ/shelflib/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shelflib"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/shelflib", "README.md", "LICENSE"]

@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>ShelfLib: an open catalogue of shop products and barcodes</title>
+<meta name="description" content="Search or scan an open catalogue of shop products with brands, sizes, barcodes and freely reusable pack photos. Use it in any POS or inventory app, or add what is missing.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/app.css">
+<script src="assets/theme.js"></script>
+<script src="assets/app.js" defer></script>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-box" viewBox="0 0 48 48"><path d="M8 15.5 24 8l16 7.5v17L24 40 8 32.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m8 15.5 16 7.5 16-7.5M24 23v17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="m16 11.8 16 7.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 20 20"><path d="M3 6.5V4.5A1.5 1.5 0 0 1 4.5 3h2M13.5 3h2A1.5 1.5 0 0 1 17 4.5v2M17 13.5v2a1.5 1.5 0 0 1-1.5 1.5h-2M6.5 17h-2A1.5 1.5 0 0 1 3 15.5v-2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M6.5 7v6M9 7v6M11 7v6M13.5 7v6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m13 13 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 20 20"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 20 20"><path d="m5 5 10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-out" viewBox="0 0 20 20"><path d="M7.5 5.5h7v7M14 6l-8.5 8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 20 20"><path d="m8 5.5 4.5 4.5L8 14.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 20 20"><path d="M16 11.5A6.5 6.5 0 0 1 8.5 4a6.5 6.5 0 1 0 7.5 7.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<div class="app">
+  <header class="top">
+    <button class="icon-btn top__menu" type="button" id="menu-btn" aria-controls="side" aria-expanded="false" aria-label="Open navigation">
+      <svg width="20" height="20"><use href="#i-menu"/></svg>
+    </button>
+    <a class="brand" href="#/">
+      <svg class="brand__mark" width="28" height="28" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11" fill="var(--label)"/><path d="M12 13v22M16.5 13v22M19.5 13v22M24 13v22M28.5 13v22M31.5 13v22M36 13v22" stroke="var(--label-ink)" stroke-width="2.4"/><path d="M15 13v22M26 13v22M33.5 13v22" stroke="var(--label-ink)" stroke-width="1.2"/></svg>
+      <span class="brand__name">ShelfLib</span>
+      <span class="brand__tag">open stock</span>
+    </a>
+    <button class="search-btn" type="button" id="search-btn" aria-haspopup="dialog">
+      <svg width="18" height="18" aria-hidden="true"><use href="#i-search"/></svg>
+      <span class="search-btn__label">Search products or barcodes</span>
+      <kbd class="search-btn__key" id="search-key">Ctrl K</kbd>
+    </button>
+    <div class="top__end">
+      <a class="top__link" href="#/contribute">Contribute</a>
+      <a class="top__link" id="repo-link" href="https://github.com/TalvaneHQ/shelflib" rel="noopener">GitHub</a>
+      <button class="icon-btn" type="button" id="theme-btn" aria-label="Switch to dark theme">
+        <svg width="20" height="20" aria-hidden="true"><use id="theme-icon" href="#i-moon"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="scrim" id="scrim" hidden></div>
+  <aside class="side" id="side" aria-label="Site">
+    <nav class="nav" aria-label="Main">
+      <h2 class="nav__group">Catalogue</h2>
+      <ul class="nav__list">
+        <li><a class="nav__item" href="#/" data-nav="/"><span>All products</span><span class="nav__count" id="count-all"></span></a></li>
+      </ul>
+      <div id="nav-groups"></div>
+      <h2 class="nav__group">Contribute</h2>
+      <ul class="nav__list">
+        <li><a class="nav__item" href="#/contribute" data-nav="/contribute"><span>Ways to help</span></a></li>
+        <li><a class="nav__item" href="#/contribute/barcode" data-nav="/contribute/barcode"><span>Add a barcode</span></a></li>
+        <li><a class="nav__item" href="#/contribute/photo" data-nav="/contribute/photo"><span>Add a photo</span></a></li>
+        <li><a class="nav__item" href="#/contribute/product" data-nav="/contribute/product"><span>Add a product</span></a></li>
+        <li><a class="nav__item" href="#/contribute/check" data-nav="/contribute/check"><span>Check a record</span></a></li>
+      </ul>
+      <h2 class="nav__group">Developers</h2>
+      <ul class="nav__list">
+        <li><a class="nav__item" href="#/docs/quickstart" data-nav="/docs/quickstart"><span>Quickstart</span></a></li>
+        <li><a class="nav__item" href="#/docs/api" data-nav="/docs/api"><span>API reference</span></a></li>
+      </ul>
+    </nav>
+    <p class="side__foot">Data CC0. Code MIT.<br>An open source project by Talvane.<br>Sister of <a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a>.</p>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <noscript>
+      <div class="page page--doc">
+        <h1>ShelfLib</h1>
+        <p>An open catalogue of shop products with brands, sizes, barcodes and freely reusable pack photos. This site needs JavaScript to search the catalogue. The data itself is plain JSON: <a href="api/v1/products.json">api/v1/products.json</a>.</p>
+      </div>
+    </noscript>
+
+    <!-- Rendered by app.js: catalogue and product pages -->
+    <div id="view"></div>
+
+    <!-- Ways to help -->
+    <section class="page page--doc" data-view="/contribute" data-title="Contribute" hidden>
+      <h1>Help fill the shelves</h1>
+      <p class="lead">Most records are still missing a barcode and a photo. You only need a pack in your hand: from your kitchen, your shop or the shop down the road. Pick one job; each takes a few minutes.</p>
+      <ul class="jobs">
+        <li>
+          <a class="job" href="#/contribute/barcode">
+            <span class="job__body"><span class="job__title">Add a barcode</span><span class="job__text">Copy the number under the bars of a pack. This is what makes scanning work. <span id="need-barcode-count"></span></span></span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-chev"/></svg>
+          </a>
+        </li>
+        <li>
+          <a class="job" href="#/contribute/photo">
+            <span class="job__body"><span class="job__title">Add a photo</span><span class="job__text">Photograph the front of the pack, straight on. <span id="need-photo-count"></span></span></span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-chev"/></svg>
+          </a>
+        </li>
+        <li>
+          <a class="job" href="#/contribute/product">
+            <span class="job__body"><span class="job__title">Add a product</span><span class="job__text">Searched or scanned something and it was not there? Add it.</span></span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-chev"/></svg>
+          </a>
+        </li>
+        <li>
+          <a class="job" href="#/contribute/check">
+            <span class="job__body"><span class="job__title">Check a record</span><span class="job__text">Compare a record with a real pack and confirm it, or say what is wrong. <span id="need-check-count"></span></span></span>
+            <svg width="20" height="20" aria-hidden="true"><use href="#i-chev"/></svg>
+          </a>
+        </li>
+      </ul>
+      <h2>How a contribution travels</h2>
+      <ol class="steps">
+        <li><strong>You fill in a short form here.</strong> It checks the details as you type, including the barcode's last digit, so nothing bounces later.</li>
+        <li><strong>GitHub opens with everything filled in.</strong> You press one button to send it. A free GitHub account is needed.</li>
+        <li><strong>Automatic checks run, then a maintainer reviews.</strong> Nothing reaches apps until a person has approved it.</li>
+        <li><strong>It is published.</strong> Every app using ShelfLib gets it with the next release.</li>
+      </ol>
+      <h2>What we cannot accept</h2>
+      <p>Barcodes you did not copy from a real pack, such as numbers from a website or a guess. A wrong barcode puts the wrong product on someone's receipt.</p>
+      <p>Pack photos from shop websites, Google Images, Unsplash, Pexels or Instagram, and AI-generated pack images. Send photos you took yourself.</p>
+      <p>Everything you contribute is released under <a href="#/docs/api?at=licence">CC0</a>, so any app can use it without asking.</p>
+    </section>
+
+    <!-- Add a barcode -->
+    <section class="page page--form" data-view="/contribute/barcode" data-title="Add a barcode" hidden>
+      <div class="form-col">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/contribute">Contribute</a><span aria-hidden="true">/</span><span>Add a barcode</span></nav>
+        <h1>Add a barcode</h1>
+        <p class="lead">Find the product, then type the number printed under the bars. The last digit is a check digit, so a typo is caught straight away.</p>
+
+        <form id="barcode-form" novalidate>
+          <div class="field">
+            <label for="b-product">Which product?</label>
+            <p class="field__hint" id="b-product-hint">Make sure the size matches the pack in your hand.</p>
+            <input class="input" id="b-product" type="text" list="product-list" autocomplete="off" required aria-describedby="b-product-hint b-product-msg">
+            <p class="field__msg" id="b-product-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="b-code">Barcode number</label>
+            <p class="field__hint" id="b-code-hint">8, 12 or 13 digits, usually. Spaces are fine; type it exactly as printed. A USB barcode scanner works here too.</p>
+            <input class="input input--code" id="b-code" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" required aria-describedby="b-code-hint b-code-msg">
+            <p class="field__msg" id="b-code-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="form-end">
+            <button class="btn btn--primary" type="submit">Continue on GitHub<svg width="18" height="18" aria-hidden="true"><use href="#i-out"/></svg></button>
+          </div>
+          <p class="form-note">GitHub opens in a new tab with these details filled in. You need a free GitHub account.</p>
+        </form>
+
+        <div class="handoff" id="barcode-handoff" hidden tabindex="-1">
+          <h2>One tick and one click left, on GitHub</h2>
+          <ol class="steps">
+            <li>Tick the box confirming you copied the number from a real pack.</li>
+            <li>Press <strong>Create</strong>. A maintainer checks it, and the barcode is added to the record automatically.</li>
+          </ol>
+          <p>GitHub did not open? <a id="barcode-handoff-link" href="#" rel="noopener" target="_blank">Open it here</a>.</p>
+          <div class="form-end">
+            <button class="btn" type="button" id="barcode-again">Add another barcode</button>
+            <a class="btn btn--quiet" href="#/">Back to the catalogue</a>
+          </div>
+        </div>
+      </div>
+
+      <aside class="preview" aria-label="Preview">
+        <div class="preview__label" aria-hidden="true">
+          <div class="shelf-label__band"><span>ShelfLib</span><span id="bp-slug">choose a product</span></div>
+          <div class="preview__label-body">
+            <div class="preview__row"><p class="preview__name" id="bp-name">Product</p><p class="preview__size" id="bp-size"></p></div>
+            <div id="bp-barcode"></div>
+          </div>
+        </div>
+        <h2 class="preview__title">Where to find the number</h2>
+        <ul class="ticks">
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>Under the black bars, on the back or bottom of the pack</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>Include the small digits at the far left and right</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>One size of a product, one record: a 70 g and a 120 g pack have different barcodes</li>
+        </ul>
+        <p class="preview__note">Shelf stickers starting with 2 are the shop's own labels for weighed goods. They are not product barcodes.</p>
+      </aside>
+    </section>
+
+    <!-- Add a product -->
+    <section class="page page--form" data-view="/contribute/product" data-title="Add a product" hidden>
+      <div class="form-col">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/contribute">Contribute</a><span aria-hidden="true">/</span><span>Add a product</span></nav>
+        <h1>Add a product</h1>
+        <p class="lead">Only the name and department are required. One record is one product in one size, so add the size if you can.</p>
+
+        <form id="product-form" novalidate>
+          <div class="field">
+            <label for="n-name">Name</label>
+            <p class="field__hint" id="n-name-hint">As a shopper would say it, with flavour or variant. Example: Indomie Instant Noodles Chicken Flavour.</p>
+            <input class="input" id="n-name" name="name" type="text" maxlength="100" autocomplete="off" required aria-describedby="n-name-hint n-name-msg">
+            <p class="field__msg" id="n-name-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="n-brand">Brand <span class="optional">optional</span></label>
+            <input class="input" id="n-brand" name="brand" type="text" maxlength="60" autocomplete="off" aria-describedby="n-brand-msg">
+            <p class="field__msg" id="n-brand-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="n-category">Department</label>
+            <select class="input" id="n-category" name="category" required aria-describedby="n-category-msg">
+              <option value="">Choose a department</option>
+            </select>
+            <p class="field__msg" id="n-category-msg" aria-live="polite"></p>
+          </div>
+
+          <fieldset class="field">
+            <legend>Size <span class="optional">optional</span></legend>
+            <p class="field__hint" id="n-size-hint">The net quantity printed on one pack. For a six-pack of cans, enter one can and 6 in the last box.</p>
+            <div class="size-row">
+              <input class="input" id="n-amount" type="number" inputmode="decimal" min="0" step="any" placeholder="70" aria-label="Amount" aria-describedby="n-size-hint n-amount-msg">
+              <select class="input" id="n-unit" aria-label="Unit">
+                <option value="g">g</option><option value="kg">kg</option><option value="ml">ml</option><option value="cl">cl</option><option value="l">l</option><option value="pcs">pieces</option><option value="sheets">sheets</option><option value="m">metres</option>
+              </select>
+              <input class="input" id="n-pack" type="number" inputmode="numeric" min="2" step="1" placeholder="Items in a multipack" aria-label="Items in a multipack (optional)">
+            </div>
+            <p class="field__msg" id="n-amount-msg" aria-live="polite"></p>
+          </fieldset>
+
+          <div class="field">
+            <label for="n-barcode">Barcode <span class="optional">optional</span></label>
+            <p class="field__hint" id="n-barcode-hint">Only from a real pack in your hand. Press Enter to add more than one (old and new packaging).</p>
+            <div class="tokens" id="n-barcode-tokens"></div>
+            <input class="input input--code" id="n-barcode" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="24" aria-describedby="n-barcode-hint n-barcode-msg">
+            <p class="field__msg" id="n-barcode-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="n-country">Where is it sold? <span class="optional">optional</span></label>
+            <p class="field__hint" id="n-country-hint">Countries where this exact pack is on shelves.</p>
+            <div class="tokens" id="n-country-tokens"></div>
+            <input class="input" id="n-country" type="text" list="country-list" autocomplete="off" placeholder="Type a country, e.g. Nigeria" aria-describedby="n-country-hint n-country-msg">
+            <p class="field__msg" id="n-country-msg" aria-live="polite"></p>
+          </div>
+
+          <fieldset class="field">
+            <legend>Other names <span class="optional">optional</span></legend>
+            <p class="field__hint" id="n-aliases-hint">What shoppers and shopkeepers call it: Coke, Peak Milk, Indomie Chicken.</p>
+            <div id="n-aliases" class="rows"></div>
+            <button class="btn btn--quiet" type="button" id="n-alias-add"><svg width="18" height="18" aria-hidden="true"><use href="#i-plus"/></svg>Add another name</button>
+          </fieldset>
+
+          <div class="field">
+            <label for="n-description">Description <span class="optional">optional</span></label>
+            <p class="field__hint" id="n-description-hint">One plain sentence, only if the name does not say enough.</p>
+            <textarea class="input" id="n-description" rows="2" maxlength="300" aria-describedby="n-description-hint n-description-msg"></textarea>
+            <p class="field__msg field__msg--count" id="n-description-msg" aria-live="polite"><span></span><span id="n-description-count">0 / 300</span></p>
+          </div>
+
+          <div class="field">
+            <label for="n-tags">Tags <span class="optional">optional</span></label>
+            <p class="field__hint" id="n-tags-hint">Short words such as sachet, can, refill. Separate with commas.</p>
+            <input class="input" id="n-tags" type="text" autocomplete="off" aria-describedby="n-tags-hint n-tags-msg">
+            <p class="field__msg" id="n-tags-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="form-end">
+            <button class="btn btn--primary" type="submit">Continue on GitHub<svg width="18" height="18" aria-hidden="true"><use href="#i-out"/></svg></button>
+            <button class="btn btn--quiet" type="reset">Clear the form</button>
+          </div>
+          <p class="form-note">GitHub opens in a new tab with the file ready. You need a free GitHub account.</p>
+        </form>
+
+        <div class="handoff" id="product-handoff" hidden tabindex="-1">
+          <h2>Two clicks left, on GitHub</h2>
+          <ol class="steps">
+            <li>Press <strong>Commit changes</strong>. If GitHub offers to fork the repository, accept.</li>
+            <li>Press <strong>Create pull request</strong>, twice.</li>
+            <li>Checks run in a minute or two. A maintainer reviews it after that.</li>
+          </ol>
+          <p>GitHub did not open? <a id="product-handoff-link" href="#" rel="noopener" target="_blank">Open it here</a>.</p>
+          <div class="form-end">
+            <button class="btn" type="button" id="product-again">Add another</button>
+            <a class="btn btn--quiet" href="#/">Back to the catalogue</a>
+          </div>
+        </div>
+      </div>
+
+      <aside class="preview" aria-label="Preview">
+        <div class="preview__label" aria-hidden="true">
+          <div class="shelf-label__band"><span>ShelfLib</span><span id="pv-dept">Department</span></div>
+          <div class="preview__label-body">
+            <div class="preview__row"><p class="preview__name" id="pv-name">Your product</p><p class="preview__size" id="pv-size"></p></div>
+            <p class="preview__meta" id="pv-brand"></p>
+            <div id="pv-barcode"></div>
+          </div>
+        </div>
+        <div class="code">
+          <div class="code__bar"><span id="pv-file">data/products/your-product.yaml</span><button class="code__copy" type="button" data-copy="#pv-yaml">Copy</button></div>
+          <pre><code id="pv-yaml"></code></pre>
+        </div>
+        <p class="preview__note">This file is what you will propose. Nothing is sent until you confirm on GitHub.</p>
+      </aside>
+    </section>
+
+    <!-- Add a photo -->
+    <section class="page page--form" data-view="/contribute/photo" data-title="Add a photo" hidden>
+      <div class="form-col">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/contribute">Contribute</a><span aria-hidden="true">/</span><span>Add a photo</span></nav>
+        <h1>Add a photo</h1>
+        <p class="lead">The front of the pack, straight on, in good light, on a plain background. You attach the file itself on GitHub, in the next step.</p>
+
+        <form id="photo-form" novalidate>
+          <div class="field">
+            <label for="p-product">Which product?</label>
+            <input class="input" id="p-product" type="text" list="product-list" autocomplete="off" required aria-describedby="p-product-msg">
+            <p class="field__msg" id="p-product-msg" aria-live="polite"></p>
+          </div>
+
+          <fieldset class="field">
+            <legend>What kind of image is it?</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="kind" value="photo" checked><span><strong>A photo of a real pack</strong><span>Taken with a camera or phone.</span></span></label>
+              <label class="choice"><input type="radio" name="kind" value="illustration"><span><strong>An illustration</strong><span>A simple drawing of the pack. AI-generated pack images are not accepted.</span></span></label>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label for="p-credit">Who should be credited?</label>
+            <p class="field__hint" id="p-credit-hint">Your name or a nickname. Shown as a courtesy; apps are not required to show it.</p>
+            <input class="input" id="p-credit" type="text" maxlength="80" autocomplete="name" required aria-describedby="p-credit-hint p-credit-msg">
+            <p class="field__msg" id="p-credit-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="p-alt">Describe what the image shows <span class="optional">optional</span></label>
+            <p class="field__hint" id="p-alt-hint">For people who cannot see it. Example: Front of a 70 g pack of Indomie Chicken.</p>
+            <input class="input" id="p-alt" type="text" maxlength="160" autocomplete="off" aria-describedby="p-alt-hint p-alt-msg">
+            <p class="field__msg" id="p-alt-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="note">
+            <p><strong>The file:</strong> JPEG, PNG or WebP, at least 400 pixels on its shortest side, under 10 MB. Location and other hidden data are removed before it is published, so it is safe to send straight from a phone.</p>
+          </div>
+
+          <div class="form-end">
+            <button class="btn btn--primary" type="submit">Continue on GitHub<svg width="18" height="18" aria-hidden="true"><use href="#i-out"/></svg></button>
+          </div>
+          <p class="form-note">GitHub opens in a new tab with these details filled in. You need a free GitHub account.</p>
+        </form>
+
+        <div class="handoff" id="photo-handoff" hidden tabindex="-1">
+          <h2>Now attach the image, on GitHub</h2>
+          <ol class="steps">
+            <li>Drag your image into the <strong>Image</strong> box, or paste it. Wait for the upload to finish.</li>
+            <li>Tick the box confirming you took the photo yourself.</li>
+            <li>Press <strong>Create</strong>. A maintainer checks it and adds it to the record.</li>
+          </ol>
+          <p>GitHub did not open? <a id="photo-handoff-link" href="#" rel="noopener" target="_blank">Open it here</a>.</p>
+          <div class="form-end">
+            <button class="btn" type="button" id="photo-again">Add another photo</button>
+            <a class="btn btn--quiet" href="#/">Back to the catalogue</a>
+          </div>
+        </div>
+      </div>
+
+      <aside class="preview" aria-label="Rules">
+        <h2 class="preview__title">Accepted</h2>
+        <ul class="ticks">
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>A photo you took of a real pack</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>The front, straight on, the whole pack in frame</li>
+        </ul>
+        <h2 class="preview__title">Not accepted</h2>
+        <ul class="ticks ticks--no">
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-close"/></svg>Pictures from shop or brand websites</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-close"/></svg>Google Images, Instagram, Unsplash, Pexels</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-close"/></svg>AI-generated pack images</li>
+        </ul>
+        <p class="preview__note">A pack photo is a promise that this is what the shopper will find on the shelf. Only a real pack keeps it.</p>
+      </aside>
+    </section>
+
+    <!-- Check a record -->
+    <section class="page page--form" data-view="/contribute/check" data-title="Check a record" hidden>
+      <div class="form-col">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/contribute">Contribute</a><span aria-hidden="true">/</span><span>Check a record</span></nav>
+        <h1>Check a record</h1>
+        <p class="lead">Records start unchecked. With the pack in your hand, read the record and tell us whether it is right.</p>
+
+        <form id="check-form" novalidate>
+          <div class="field">
+            <label for="c-product">Which product?</label>
+            <input class="input" id="c-product" type="text" list="product-list" autocomplete="off" required aria-describedby="c-product-msg">
+            <p class="field__msg" id="c-product-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="record" id="c-record" hidden></div>
+
+          <fieldset class="field">
+            <legend>Is the record right?</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="verdict" value="correct" checked><span><strong>Yes, it matches the pack</strong><span>Name, brand, size and barcodes are correct.</span></span></label>
+              <label class="choice"><input type="radio" name="verdict" value="change"><span><strong>Something needs changing</strong><span>A wrong size, a missing name, a brand that is off.</span></span></label>
+            </div>
+          </fieldset>
+
+          <div class="field" id="c-change-field" hidden>
+            <label for="c-change">What should change?</label>
+            <p class="field__hint" id="c-change-hint">Be specific. Example: the pack says 75 g, not 70 g.</p>
+            <textarea class="input" id="c-change" rows="4" maxlength="1000" aria-describedby="c-change-hint c-change-msg"></textarea>
+            <p class="field__msg" id="c-change-msg" aria-live="polite"></p>
+          </div>
+
+          <div class="field">
+            <label for="c-know">Where did you check it? <span class="optional">optional</span></label>
+            <p class="field__hint" id="c-know-hint">Example: a pack bought this week; I run a provision shop. It helps the maintainer trust the check.</p>
+            <input class="input" id="c-know" type="text" maxlength="200" autocomplete="off" aria-describedby="c-know-hint">
+          </div>
+
+          <div class="form-end">
+            <button class="btn btn--primary" type="submit">Continue on GitHub<svg width="18" height="18" aria-hidden="true"><use href="#i-out"/></svg></button>
+          </div>
+          <p class="form-note">GitHub opens in a new tab with your answer filled in. You need a free GitHub account.</p>
+        </form>
+
+        <div class="handoff" id="check-handoff" hidden tabindex="-1">
+          <h2>One click left, on GitHub</h2>
+          <ol class="steps">
+            <li>Read what was filled in, then press <strong>Create</strong>.</li>
+            <li>A maintainer updates the record and marks it checked.</li>
+          </ol>
+          <p>GitHub did not open? <a id="check-handoff-link" href="#" rel="noopener" target="_blank">Open it here</a>.</p>
+          <div class="form-end">
+            <button class="btn" type="button" id="check-again">Check another</button>
+            <a class="btn btn--quiet" href="#/">Back to the catalogue</a>
+          </div>
+        </div>
+      </div>
+      <aside class="preview" aria-label="What to check">
+        <h2 class="preview__title">Compare with the pack</h2>
+        <ul class="ticks">
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>The name and flavour match what is printed</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>The size matches the net quantity on the pack</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>Every barcode on the record is on a real pack of this size</li>
+          <li><svg width="18" height="18" aria-hidden="true"><use href="#i-check"/></svg>It is on shelves in the countries listed</li>
+        </ul>
+      </aside>
+    </section>
+
+    <!-- Quickstart -->
+    <section class="page page--doc" data-view="/docs/quickstart" data-title="Quickstart" hidden>
+      <h1>Quickstart</h1>
+      <p class="lead">Give your POS or inventory app a product picker that already knows the shelves, and a barcode lookup that works offline. No API key, no sign-up.</p>
+
+      <h2>Try it</h2>
+      <p>Type part of a name, or a barcode, the way a shopkeeper would. A USB barcode scanner types into this box too.</p>
+      <div class="demo">
+        <label class="demo__label" for="demo-input">Add an item to your stock list</label>
+        <input class="input" id="demo-input" type="text" autocomplete="off" spellcheck="false" placeholder="indo, or a barcode" role="combobox" aria-expanded="false" aria-controls="demo-list" aria-autocomplete="list">
+        <ul class="demo__list" id="demo-list" role="listbox" aria-label="Suggestions"></ul>
+        <p class="demo__out" id="demo-out" aria-live="polite">Your app would save the slug shown next to each suggestion.</p>
+      </div>
+
+      <h2>Look up a scanned barcode</h2>
+      <p>Every barcode has its own small file, under every form a scanner may report. Fetch the digits as scanned; a 404 means ShelfLib does not know it yet.</p>
+      <div class="code">
+        <div class="code__bar"><span>JavaScript</span><button class="code__copy" type="button" data-copy="#qs-barcode">Copy</button></div>
+        <pre><code id="qs-barcode"></code></pre>
+      </div>
+
+      <h2>Search as the user types</h2>
+      <p>Load the search index once, cache it, and filter it in memory.</p>
+      <div class="code">
+        <div class="code__bar"><span>JavaScript</span><button class="code__copy" type="button" data-copy="#qs-fetch">Copy</button></div>
+        <pre><code id="qs-fetch"></code></pre>
+      </div>
+
+      <h2>Python and Django</h2>
+      <div class="code">
+        <div class="code__bar"><span>Terminal</span><button class="code__copy" type="button" data-copy="#qs-pip">Copy</button></div>
+        <pre><code id="qs-pip">pip install shelflib</code></pre>
+      </div>
+      <div class="code">
+        <div class="code__bar"><span>Python</span><button class="code__copy" type="button" data-copy="#qs-py">Copy</button></div>
+        <pre><code id="qs-py">import shelflib
+
+shelflib.search("indo")                  # [Product(name='Indomie Instant Noodles Chicken Flavour', ...)]
+shelflib.search("milk", country="GH")    # only what is on shelves in Ghana
+product = shelflib.lookup(scanned)       # Product, or None
+product.size_label                       # "70 g"</code></pre>
+      </div>
+
+      <h2>JavaScript and TypeScript</h2>
+      <div class="code">
+        <div class="code__bar"><span>Terminal</span><button class="code__copy" type="button" data-copy="#qs-npm">Copy</button></div>
+        <pre><code id="qs-npm">npm install shelflib</code></pre>
+      </div>
+      <div class="code">
+        <div class="code__bar"><span>JavaScript</span><button class="code__copy" type="button" data-copy="#qs-js">Copy</button></div>
+        <pre><code id="qs-js">import { search, lookup, sizeLabel } from "shelflib";
+
+search("indo");
+const product = lookup(scanned);         // product, or null
+sizeLabel(product);                      // "70 g"</code></pre>
+      </div>
+      <p>Both packages carry the data inside them. <code>search</code>, <code>get</code> and <code>lookup</code> make no network calls.</p>
+
+      <h2>Barcodes ShelfLib does not know yet</h2>
+      <p>The packages can also ask Open Food Facts and its sister projects, but only when you call <code>lookup_online</code> (Python) or <code>lookupOnline</code> (JavaScript). Those results are not ShelfLib data: they come under the Open Database License, so show the <code>attribution</code> text that comes with each one.</p>
+      <div class="code">
+        <div class="code__bar"><span>JavaScript</span><button class="code__copy" type="button" data-copy="#qs-online">Copy</button></div>
+        <pre><code id="qs-online">import { lookup, lookupOnline } from "shelflib";
+
+const hit = lookup(scanned) ?? (await lookupOnline(scanned));
+// hit.attribution -> "Product data from Open Food Facts (...), available under the Open Database License."</code></pre>
+      </div>
+
+      <h2>Save the slug</h2>
+      <p>When someone adds a product to their stock list, store its <code>slug</code> next to your own copy of the name, price and image. The slug lets you pull improvements later.</p>
+    </section>
+
+    <!-- API reference -->
+    <section class="page page--doc" data-view="/docs/api" data-title="API reference" hidden>
+      <h1>API reference</h1>
+      <p class="lead">Plain JSON files, rebuilt whenever a contribution is approved. Read-only, with no key.</p>
+
+      <h2>Endpoints</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">File</th><th scope="col">What it holds</th></tr></thead>
+          <tbody>
+            <tr><td><code>api/v1/barcodes/&lt;digits&gt;.json</code></td><td>The product with this barcode. Works with the digits as printed and zero-padded to 12, 13 or 14.</td></tr>
+            <tr><td><a href="api/v1/barcodes.json"><code>api/v1/barcodes.json</code></a></td><td>Every known barcode as a 14-digit GTIN, mapped to its product slug.</td></tr>
+            <tr><td><a href="api/v1/search-index.json"><code>api/v1/search-index.json</code></a></td><td>Names, brands, sizes, barcodes and thumbnails for every product. Everything a picker needs.</td></tr>
+            <tr><td><a href="api/v1/products.json"><code>api/v1/products.json</code></a></td><td>Every record in full.</td></tr>
+            <tr><td><a href="api/v1/products/indomie-instant-noodles-chicken-70g.json"><code>api/v1/products/&lt;slug&gt;.json</code></a></td><td>One record.</td></tr>
+            <tr><td><a href="api/v1/categories.json"><code>api/v1/categories.json</code></a></td><td>Departments, with the aisle group each belongs to.</td></tr>
+            <tr><td><a href="api/v1/meta.json"><code>api/v1/meta.json</code></a></td><td>Version, product and barcode counts, build time and licence.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Base URL: <code id="api-base"></code></p>
+
+      <h2>A record</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>slug</code></td><td>Stable identifier. Save this in your app.</td></tr>
+            <tr><td><code>name</code></td><td>The product as a shopper would say it.</td></tr>
+            <tr><td><code>brand</code>, <code>manufacturer</code></td><td>Optional.</td></tr>
+            <tr><td><code>category</code></td><td>One department slug.</td></tr>
+            <tr><td><code>size</code></td><td><code>{ amount, unit }</code>: net quantity of one item. Units: g, kg, ml, cl, l, pcs, sheets, m.</td></tr>
+            <tr><td><code>pack_count</code></td><td>Items in a multipack.</td></tr>
+            <tr><td><code>barcodes</code></td><td>Each has <code>code</code> (as printed), <code>type</code> and <code>gtin14</code>. Compare barcodes using <code>gtin14</code>.</td></tr>
+            <tr><td><code>aliases</code></td><td>Other names, each with an optional <code>language</code>.</td></tr>
+            <tr><td><code>sold_in</code></td><td>Country codes where this exact pack is on shelves.</td></tr>
+            <tr><td><code>images</code></td><td>Each has <code>kind</code>, <code>license</code>, <code>credit</code> and <code>urls</code> in three sizes.</td></tr>
+            <tr><td><code>verified</code></td><td><code>true</code> once someone has checked the record against a real pack.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Barcodes</h2>
+      <p>Every barcode is checked before it is accepted: digits only, a real length (8, 12, 13 or 14), a correct check digit, never on two products, and never a shop's own in-store label (those start with 2). One record is one size, so each barcode points at exactly one pack.</p>
+
+      <h2>Text is plain text</h2>
+      <p>Records never contain HTML, links, template syntax or spreadsheet formulas; the checks refuse them. Still, treat every field as text and let your framework escape it, as you would with any outside data.</p>
+
+      <h2 id="licence">Licence</h2>
+      <p>The data is released under CC0 1.0. Images are CC0 or public domain. You can use both in commercial apps without credit. The code is MIT. Results from the optional online lookup are not ShelfLib data and keep their own licence (ODbL).</p>
+    </section>
+
+    <footer class="foot">
+      <p>ShelfLib is an open source project by Talvane. Data CC0, code MIT.</p>
+      <p><a id="foot-repo" href="https://github.com/TalvaneHQ/shelflib" rel="noopener">GitHub</a><a href="#/docs/api">API</a><a href="#/contribute">Contribute</a><a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a></p>
+    </footer>
+  </main>
+</div>
+
+<dialog class="palette" id="palette" aria-label="Search">
+  <div class="palette__head">
+    <svg width="20" height="20" aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="palette-input" type="text" autocomplete="off" spellcheck="false" placeholder="Search products, brands, barcodes and pages" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" aria-label="Search">
+    <button class="palette__esc" type="button" id="palette-close">Esc</button>
+  </div>
+  <ul class="palette__list" id="palette-list" role="listbox" aria-label="Results"></ul>
+  <p class="palette__foot"><span><kbd>↑</kbd><kbd>↓</kbd> to move</span><span><kbd>Enter</kbd> to open</span></p>
+</dialog>
+
+<datalist id="product-list"></datalist>
+<datalist id="country-list"></datalist>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+</body>
+</html>

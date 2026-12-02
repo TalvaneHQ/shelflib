@@ -1,0 +1,15 @@
+name: Golden Penny Semovita
+brand: Golden Penny
+manufacturer: Flour Mills of Nigeria
+category: rice-grains
+size:
+  amount: 1
+  unit: kg
+barcodes: []
+aliases:
+- name: Semovita
+sold_in:
+- NG
+description: Wheat semolina, cooked as a swallow.
+images: []
+verified: false

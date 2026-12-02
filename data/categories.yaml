@@ -1,0 +1,79 @@
+# Shop departments. Each has a display name and the aisle group it sits in.
+rice-grains:
+  name: Rice, grains and flour
+  group: Groceries
+pasta-noodles:
+  name: Pasta and noodles
+  group: Groceries
+cooking-oil:
+  name: Cooking oil
+  group: Groceries
+seasoning:
+  name: Seasoning and stock cubes
+  group: Groceries
+canned-food:
+  name: Tomato paste and canned food
+  group: Groceries
+sugar-baking:
+  name: Sugar, salt and baking
+  group: Groceries
+breakfast:
+  name: Cereals and breakfast
+  group: Groceries
+milk-dairy:
+  name: Milk and dairy
+  group: Groceries
+hot-drinks:
+  name: Tea, coffee and chocolate drinks
+  group: Groceries
+snacks:
+  name: Biscuits, snacks and sweets
+  group: Groceries
+water:
+  name: Water
+  group: Drinks
+soft-drinks:
+  name: Soft drinks
+  group: Drinks
+juice:
+  name: Juice
+  group: Drinks
+malt-energy:
+  name: Malt and energy drinks
+  group: Drinks
+alcohol:
+  name: Beer, wine and spirits
+  group: Drinks
+soap-bath:
+  name: Soap and bath
+  group: Personal care
+oral-care:
+  name: Oral care
+  group: Personal care
+hair-care:
+  name: Hair care
+  group: Personal care
+skin-care:
+  name: Skin care
+  group: Personal care
+feminine-care:
+  name: Feminine care
+  group: Personal care
+laundry:
+  name: Laundry
+  group: Household
+cleaning:
+  name: Cleaning
+  group: Household
+paper-tissue:
+  name: Paper and tissue
+  group: Household
+insect-control:
+  name: Insect control
+  group: Household
+baby-food:
+  name: Baby food and formula
+  group: Baby
+diapers:
+  name: Diapers and wipes
+  group: Baby

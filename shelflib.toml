@@ -1,0 +1,12 @@
+# Public URL where the built dist/ folder is served.
+# Change this once the GitHub org and Pages (or custom domain) are set up.
+base_url = "https://talvanehq.github.io/shelflib"
+
+# API version folder. Bump only for breaking changes to the JSON shape.
+api_version = "v1"
+
+# Image sizes produced by the build (longest side, in pixels).
+[image_sizes]
+thumb = 160
+medium = 640
+large = 1280

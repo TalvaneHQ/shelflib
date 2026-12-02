@@ -1,0 +1,15 @@
+name: Maggi Star Seasoning Cube
+brand: Maggi
+manufacturer: Nestlé
+category: seasoning
+size:
+  amount: 4
+  unit: g
+barcodes: []
+aliases:
+- name: Maggi Star
+- name: Maggi cube
+sold_in:
+- NG
+images: []
+verified: false

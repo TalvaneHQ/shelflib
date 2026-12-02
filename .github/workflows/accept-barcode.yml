@@ -1,0 +1,97 @@
+name: Accept barcode
+
+# Runs when someone adds the `accept-barcode` label to an "Add a barcode" issue. It adds the
+# barcode to the product's record, commits to main and publishes the API.
+#
+# Opening or editing an issue never starts this job. Only the label does, and the job
+# checks that the person who added it can write to the repo. The issue text is untrusted:
+# it reaches the script as an environment variable, never as part of a shell command, and
+# tools/barcode_from_issue.py only accepts an existing product and a barcode that passes the
+# check digit and belongs to no other product.
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+# One at a time, so two accepted barcodes cannot race each other to main.
+concurrency:
+  group: accept-barcode
+  cancel-in-progress: false
+
+jobs:
+  add-barcode:
+    if: github.event.label.name == 'accept-barcode'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # commit the record change to main
+      issues: write # reply on the issue and close it
+      actions: write # start the Publish API workflow
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - name: Check that a maintainer added the label
+        env:
+          SENDER: ${{ github.event.sender.login }}
+        run: |
+          permission=$(gh api "repos/$GH_REPO/collaborators/$SENDER/permission" --jq .permission)
+          if [ "$permission" != "admin" ] && [ "$permission" != "write" ]; then
+            echo "$SENDER has '$permission' access; write access is needed to accept a barcode."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install tools (exact versions, verified by hash)
+        run: pip install --require-hashes --no-deps -r tools/requirements.txt
+
+      - name: Add the barcode to the record
+        id: add
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          if python tools/barcode_from_issue.py > "$RUNNER_TEMP/result.txt"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$RUNNER_TEMP/result.txt"
+
+      - name: Commit, publish and close the issue
+        if: steps.add.outputs.ok == 'true'
+        run: |
+          slug=$(cat "$RUNNER_TEMP/result.txt")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "data/products/$slug.yaml"
+          git commit -m "Add a barcode for $slug (#$ISSUE)" -m "Accepted from issue #$ISSUE."
+          git push origin HEAD:main
+          # A push made by this workflow does not start other workflows, so start it here.
+          gh workflow run pages.yml --ref main
+          gh issue close "$ISSUE" --reason completed --comment \
+            "Thank you. The barcode is now in the catalogue; apps will find the product by scanning within a few minutes."
+
+      - name: Say what needs fixing
+        if: steps.add.outputs.ok == 'false'
+        run: |
+          {
+            echo "This barcode could not be added yet:"
+            echo
+            # Indented so the text shows as written and cannot act as Markdown.
+            sed 's/^/    /' "$RUNNER_TEMP/result.txt"
+            echo
+            echo "Edit the issue to fix it, then a maintainer can add the \`accept-barcode\` label again."
+          } > "$RUNNER_TEMP/comment.md"
+          gh issue comment "$ISSUE" --body-file "$RUNNER_TEMP/comment.md"
+          gh issue edit "$ISSUE" --remove-label accept-barcode
+          exit 1

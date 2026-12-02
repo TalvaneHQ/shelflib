@@ -1,0 +1,16 @@
+name: Coca-Cola Original Taste
+brand: Coca-Cola
+category: soft-drinks
+size:
+  amount: 50
+  unit: cl
+barcodes: []
+aliases:
+- name: Coke
+sold_in:
+- NG
+- GH
+tags:
+- pet-bottle
+images: []
+verified: false

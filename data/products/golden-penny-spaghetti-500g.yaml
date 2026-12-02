@@ -1,0 +1,12 @@
+name: Golden Penny Spaghetti
+brand: Golden Penny
+manufacturer: Flour Mills of Nigeria
+category: pasta-noodles
+size:
+  amount: 500
+  unit: g
+barcodes: []
+sold_in:
+- NG
+images: []
+verified: false
