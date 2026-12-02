@@ -74,7 +74,8 @@ def _check_url(url: str) -> list[str]:
     return problems
 
 
-def _check_image(path: Path) -> list[str]:
+def _check_image(path: Path, min_side: int = MIN_IMAGE_SIDE,
+                 formats: tuple[str, ...] = ("jpeg", "png", "webp")) -> list[str]:
     problems = []
     if path.is_symlink():
         return ["image must be a real file, not a symlink"]
@@ -85,7 +86,7 @@ def _check_image(path: Path) -> list[str]:
         return [f"image is {size // 1024} KB; the limit is {MAX_IMAGE_BYTES // 1024} KB"]
     expected = _EXT_FORMAT.get(path.suffix.lower())
     head = path.read_bytes()[:16]
-    if expected is None or not any(head.startswith(m) for m in _MAGIC[expected]):
+    if expected is None or expected not in formats or not any(head.startswith(m) for m in _MAGIC[expected]):
         return ["file contents do not match its extension (only real JPEG, PNG or WebP)"]
     if expected == "webp" and head[8:12] != b"WEBP":
         return ["file contents do not match its extension (only real JPEG, PNG or WebP)"]
@@ -103,8 +104,8 @@ def _check_image(path: Path) -> list[str]:
         return [f"image could not be decoded: {type(exc).__name__}"]
     if max(w, h) > MAX_IMAGE_SIDE:
         problems.append(f"image is {w}x{h}; longest side must be at most {MAX_IMAGE_SIDE}px")
-    if min(w, h) < MIN_IMAGE_SIDE:
-        problems.append(f"image is {w}x{h}; shortest side must be at least {MIN_IMAGE_SIDE}px")
+    if min(w, h) < min_side:
+        problems.append(f"image is {w}x{h}; shortest side must be at least {min_side}px")
     return problems
 
 
@@ -249,14 +250,25 @@ def validate_repo(root: Path = ROOT) -> tuple[list[str], list[str], dict]:
     return errors, warnings, records
 
 
+def validate_all(root: Path = ROOT) -> tuple[list[str], list[str], dict, list[dict]]:
+    """validate_repo plus the external/ pass. Returns (errors, warnings, records, external)."""
+    from external import validate_external  # here, because external imports this module
+
+    errors, warnings, records = validate_repo(root)
+    owners = {gtin14(code): slug for slug, rec in records.items() for code in rec.get("barcodes", [])}
+    ext_errors, ext_warnings, external = validate_external(root, owners)
+    return errors + ext_errors, warnings + ext_warnings, records, external
+
+
 def main(argv: list[str]) -> int:
     root = Path(argv[1]).resolve() if len(argv) > 1 else ROOT
-    errors, warnings, records = validate_repo(root)
+    errors, warnings, records, external = validate_all(root)
     for w in warnings:
         print(f"warning: {w}")
     for e in errors:
         print(f"ERROR: {e}")
-    print(f"{len(records)} records checked, {len(errors)} errors, {len(warnings)} warnings")
+    print(f"{len(records)} records and {len(external)} imported records checked, "
+          f"{len(errors)} errors, {len(warnings)} warnings")
     return 1 if errors else 0
 
 

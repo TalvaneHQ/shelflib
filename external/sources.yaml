@@ -1,0 +1,41 @@
+- key: openfoodfacts
+  name: Open Food Facts
+  url: https://world.openfoodfacts.org
+  record_url: https://world.openfoodfacts.org/product/{code}
+  license: ODbL-1.0
+  license_name: Open Database License
+  license_url: https://opendatacommons.org/licenses/odbl/1-0/
+  image_license: CC-BY-SA-3.0
+  image_license_url: https://creativecommons.org/licenses/by-sa/3.0/
+  attribution: Product data from Open Food Facts (https://world.openfoodfacts.org), available under the Open Database License.
+  what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
+  fetched: null
+  records: 0
+
+- key: openbeautyfacts
+  name: Open Beauty Facts
+  url: https://world.openbeautyfacts.org
+  record_url: https://world.openbeautyfacts.org/product/{code}
+  license: ODbL-1.0
+  license_name: Open Database License
+  license_url: https://opendatacommons.org/licenses/odbl/1-0/
+  image_license: CC-BY-SA-3.0
+  image_license_url: https://creativecommons.org/licenses/by-sa/3.0/
+  attribution: Product data from Open Beauty Facts (https://world.openbeautyfacts.org), available under the Open Database License.
+  what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
+  fetched: null
+  records: 0
+
+- key: openproductsfacts
+  name: Open Products Facts
+  url: https://world.openproductsfacts.org
+  record_url: https://world.openproductsfacts.org/product/{code}
+  license: ODbL-1.0
+  license_name: Open Database License
+  license_url: https://opendatacommons.org/licenses/odbl/1-0/
+  image_license: CC-BY-SA-3.0
+  image_license_url: https://creativecommons.org/licenses/by-sa/3.0/
+  attribution: Product data from Open Products Facts (https://world.openproductsfacts.org), available under the Open Database License.
+  what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
+  fetched: null
+  records: 0

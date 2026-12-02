@@ -147,3 +147,31 @@ def barcode_forms(code: str) -> list[str]:
         if len(code) <= length:
             forms.add(code.zfill(length))
     return sorted(forms, key=len)
+
+
+# ---------- imported text ----------
+def clean_text(value, limit: int = 160) -> str | None:
+    """Make outside text safe to store. Same rules as `_clean` in shelflib/_online.py."""
+    if not isinstance(value, str):
+        return None
+    text = unicodedata.normalize("NFC", value)
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") else c for c in text)
+    text = re.sub(r"[<>]", "", text)
+    text = " ".join(text.split()).lstrip("=+-@ ")
+    return text[:limit] or None
+
+
+_SIZE_RE = re.compile(r"([0-9]+(?:[.,][0-9]+)?) ?(g|kg|ml|cl|l)", re.IGNORECASE)
+
+
+def parse_size(text: str) -> dict | None:
+    """Turn "500 ml" into {"amount": 500, "unit": "ml"}. Only one number and one unit."""
+    m = _SIZE_RE.fullmatch(text) if isinstance(text, str) else None
+    if not m:
+        return None
+    amount = float(m.group(1).replace(",", "."))
+    if not 0 < amount <= 100000:
+        return None
+    if amount == int(amount):
+        amount = int(amount)
+    return {"amount": amount, "unit": m.group(2).lower()}
