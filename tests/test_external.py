@@ -226,3 +226,39 @@ def test_validate_repo_unchanged(repo):
     put(repo, "openfoodfacts", [rec(name="<script>")])
     assert len(validate_repo(repo)) == 3
     assert validate_repo(repo)[0] == []
+
+
+@pytest.mark.parametrize("value", [[1], {"a": 1}, 5, None, True], ids=["list", "dict", "number", "null", "bool"])
+@pytest.mark.parametrize("field", ["gtin14", "code", "name", "brand", "quantity", "size", "sold_in", "source", "image"])
+def test_wrong_types_are_errors_not_crashes(repo, field, value):
+    put(repo, "openfoodfacts", [], raw_lines=[json.dumps({**BASE, field: value})])
+    errors, _, records = run(repo)
+    assert errors and records == []
+
+
+@pytest.mark.parametrize("bad", [
+    [{"key": "openfoodfacts", 1: "x"}],
+    {"key": "openfoodfacts"},
+    ["not a mapping"],
+], ids=["mixed keys", "not a list", "entry not a mapping"])
+def test_malformed_sources_yaml_is_error(repo, bad):
+    (repo / "external" / "sources.yaml").write_text(yaml.safe_dump(bad))
+    assert "sources.yaml" in joined(repo)
+
+
+@pytest.mark.parametrize("bad", [{"barcode": "40822938"}, ["text"], [{1: "a", "barcode": "x"}]],
+                         ids=["not a list", "entry not a mapping", "mixed keys"])
+def test_malformed_exclude_yaml_is_error(repo, bad):
+    (repo / "external" / "exclude.yaml").write_text(yaml.safe_dump(bad))
+    assert "exclude.yaml" in joined(repo)
+
+
+def test_bad_source_key_never_used_as_path(repo):
+    path = repo / "external" / "sources.yaml"
+    sources = yaml.safe_load(path.read_text())
+    sources[0]["key"] = "../data"
+    path.write_text(yaml.safe_dump(sources))
+    (repo / "data" / "products.jsonl").write_text("not read\n")
+    errors, _, _ = run(repo)
+    assert any("key" in e for e in errors)
+    assert not any("data/products.jsonl" in e for e in errors)

@@ -48,7 +48,8 @@ def _read_sources(root: Path) -> tuple[list, list[str]]:
 def load_sources(root: Path) -> dict[str, dict]:
     """sources.yaml entries by key. Empty when external/ does not exist."""
     entries, _ = _read_sources(root)
-    return {e["key"]: e for e in entries if isinstance(e, dict) and isinstance(e.get("key"), str)}
+    return {e["key"]: e for e in entries
+            if isinstance(e, dict) and isinstance(e.get("key"), str) and SLUG_RE.match(e["key"])}
 
 
 def load_excluded(root: Path) -> set[str]:
@@ -73,12 +74,12 @@ def _check_sources(root: Path, entries: list, errors: list[str]) -> None:
     seen: set[str] = set()
     for i, e in enumerate(entries, 1):
         tag = f"{where}: entry {i}"
-        if not isinstance(e, dict) or list(sorted(e)) != sorted(SOURCE_KEYS):
+        if not isinstance(e, dict) or set(e) != set(SOURCE_KEYS):
             errors.append(f"{tag}: must be a mapping with exactly these keys: {', '.join(SOURCE_KEYS)}")
             continue
         key = e["key"]
         if not isinstance(key, str) or not SLUG_RE.match(key):
-            errors.append(f"{tag}: key must be lowercase letters and digits")
+            errors.append(f"{tag}: key must be lowercase words (letters and digits) joined by dashes")
         elif key in seen:
             errors.append(f"{tag}: key {key!r} is listed twice")
         else:
@@ -182,6 +183,14 @@ def _check_record(rec: dict, source: str, excluded: set[str], at: str) -> list[s
     missing = [k for k in REQUIRED if k not in rec]
     if missing:
         errors.append(f"{at}: missing keys: {', '.join(missing)}")
+        return errors
+    for field in ("gtin14", "code", "source"):
+        if not isinstance(rec[field], str):
+            errors.append(f"{at}: {field} must be text")
+    if errors and any("must be text" in m for m in errors):
+        # Cannot safely compare or look up values of the wrong type.
+        for field, hi in (("name", 100),):
+            _text_field(rec, field, 2, hi, errors, at)
         return errors
     code = rec["code"]
     if not (isinstance(code, str) and _CODE_RE.match(code)):
