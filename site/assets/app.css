@@ -639,3 +639,18 @@ li:nth-child(even) > .row:hover, .row:hover { background: var(--sunk-2); }
 .demo__list { overflow: hidden; }
 .demo__opt { min-width: 0; }
 .demo__opt code { flex: 0 1 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Imported records: always visibly apart from the checked catalogue */
+.imported-group { margin-top: 40px; }
+.imported-group h2 { margin: 0 0 4px; font-size: 18px; }
+.imported-group__note { color: var(--ink-2); font-size: 14px; margin-bottom: 8px; }
+.imported__flag { margin-top: 16px; padding: 14px 16px; border-radius: 10px; border: 1px dashed var(--line-strong); background: var(--sunk); color: var(--ink-2); font-size: 15px; }
+.imported__flag strong { display: block; color: var(--ink); }
+.imported h1, .imported p { overflow-wrap: anywhere; }
+.imported .facts dd { overflow-wrap: anywhere; }
+.imported__photo { margin-top: 24px; max-width: 320px; }
+.imported__photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 12px; display: block; }
+.imported__photo figcaption { font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.imported .form-end { margin-top: 28px; }
+.row--imported .row__name { overflow-wrap: anywhere; }
+.row--imported .row__cell { white-space: normal; line-height: 1.3; }

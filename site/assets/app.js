@@ -25,6 +25,9 @@
 
   const db = { products: [], bySlug: new Map(), byGtin: new Map(), cats: new Map(), repo: REPO_FALLBACK, ready: false,
     sources: [], external: [], extByGtin: new Map(), externalState: "loading" };
+  // Set by whatever is on screen so it can repaint in place when the imported records arrive,
+  // without rebuilding the page, so typing, caret and scroll are left alone.
+  let onExternalReady = null, repaintPalette = null;
   const SVG_NS = "http://www.w3.org/2000/svg";
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -255,16 +258,28 @@
       const [sources, external] = await Promise.all([get("api/v1/sources.json"), get("api/v1/external/products.json")]);
       if (!Array.isArray(sources) || !Array.isArray(external)) throw new Error("unexpected shape");
       db.sources = sources;
-      db.external = external;
-      db.extByGtin = new Map(external.filter((r) => r && r.barcode).map((r) => [r.barcode.gtin14, r]));
+      db.external = external
+        .filter((r) => r && typeof r.name === "string" && r.barcode && /^\d{14}$/.test(r.barcode.gtin14))
+        .map((r) => {
+          const names = [r.name];
+          if (r.brand && !normalise(r.name).includes(normalise(r.brand))) names.push(r.brand);
+          return { ...r, barcodes: [r.barcode], images: r.image ? [r.image] : [], _search: names.map(normalise) };
+        });
+      db.extByGtin = new Map(db.external.map((r) => [r.barcode.gtin14, r]));
       db.externalState = "ready";
     } catch (e) {
       db.sources = []; db.external = []; db.extByGtin = new Map();
       db.externalState = "failed";
     }
-    const { path, query } = parseRoute();
-    if (path === "/credits" || path.startsWith("/b/") || path.startsWith("/x/") || query.get("q")) route();
+    const { path } = parseRoute();
+    // Pages that only read the imported set are rebuilt without moving scroll or focus.
+    if (path === "/credits" || path.startsWith("/b/") || path.startsWith("/x/")) route({ soft: true });
+    // The catalogue and the palette repaint their own results in place.
+    if (onExternalReady) onExternalReady();
+    if (repaintPalette) repaintPalette();
   }
+  const searchExternal = (query, limit = 20) =>
+    db.externalState === "ready" ? search(query, db.external).slice(0, limit) : [];
 
   // ---------- shell: nav, theme, mobile drawer ----------
   function buildNav() {
@@ -365,10 +380,12 @@
     return { path, query: new URLSearchParams(cut < 0 ? "" : raw.slice(cut + 1)) };
   }
   let firstRoute = true;
-  function route() {
+  function route(opts) {
+    const soft = !!(opts && opts.soft === true); // the hashchange event is not an options object
     const { path, query } = parseRoute();
     const view = $("#view");
-    closeDrawer();
+    onExternalReady = null;
+    if (!soft) closeDrawer();
     view.replaceChildren();
     for (const s of $$("[data-view]")) s.hidden = true;
     let title = "", nav = path, m;
@@ -384,7 +401,14 @@
     } else if ((m = /^\/b\/([0-9]{1,20})$/.exec(path))) {
       const product = lookup(m[1]);
       if (product) { location.replace("#/p/" + product.slug); return; }
-      title = unknownBarcode(view, m[1]);
+      const known = !barcodeProblem(m[1]) && db.extByGtin.get(gtin14(digitsOf(m[1])));
+      if (known) { location.replace("#/x/" + known.barcode.gtin14); return; }
+      title = !barcodeProblem(m[1]) && db.externalState === "loading" ? lookingUp(view) : unknownBarcode(view, m[1]);
+      nav = "/";
+    } else if ((m = /^\/x\/([0-9]{14})$/.exec(path))) {
+      const rec = db.extByGtin.get(m[1]);
+      if (rec) renderImported(view, rec), title = rec.name;
+      else title = db.externalState === "loading" ? lookingUp(view) : notFound(view, "No imported record has the barcode " + m[1] + ".");
       nav = "/";
     } else if (path === "/credits") {
       title = "Credits"; renderCredits(view);
@@ -405,7 +429,7 @@
 
     document.title = title ? `${title} · ShelfLib` : "ShelfLib: an open catalogue of shop products and barcodes";
     markNav(nav);
-    if (!firstRoute && !parseRoute().query.get("at")) {
+    if (!firstRoute && !soft && !parseRoute().query.get("at")) {
       window.scrollTo(0, 0);
       $("#main").focus({ preventScroll: true });
     }
@@ -452,6 +476,42 @@
       h("p", { text: "These come from other open projects. They keep their own licence and nobody at ShelfLib has checked them." }),
       imported,
       h("p", { class: "credits__rule", text: "If you show or keep an imported record, show its attribution line." })));
+  }
+
+  function lookingUp(view) {
+    view.append(h("div", { class: "page" }, h("div", { class: "empty", role: "status" },
+      box(null), h("h1", { text: "Looking it up" }), h("p", { text: "Checking the imported records for this barcode." }))));
+    return "Looking it up";
+  }
+
+  // ---------- imported records ----------
+  // Everything here came from outside ShelfLib: text goes in with textContent only, the photo
+  // only from this site's own images/ folder, links only when they start with https://.
+  function renderImported(view, r) {
+    const size = sizeLabel(r) || (typeof r.quantity === "string" ? r.quantity : "");
+    const src = r.image && localImage(r.image.urls && r.image.urls.medium);
+    const fact = (label, node) => node ? [h("dt", { text: label }), h("dd", null, node)] : [];
+    const code = r.barcode.code;
+    view.append(h("div", { class: "page page--doc imported" },
+      h("nav", { class: "crumbs", "aria-label": "Breadcrumb" },
+        h("a", { href: "#/", text: "Catalogue" }), h("span", { "aria-hidden": "true", text: "/" }), h("span", { text: "Imported record" })),
+      h("h1", { text: r.name }),
+      h("p", { class: "imported__flag" }, h("strong", { text: `Imported from ${r.source}, not checked` }),
+        " Nobody at ShelfLib has compared this with a pack. Treat it as a suggestion and confirm it."),
+      h("dl", { class: "facts" },
+        fact("Brand", r.brand),
+        fact("Size", size ? h("span", { class: "num", text: size }) : null),
+        fact("Barcode", h("ul", { class: "bc-list" }, h("li", null, h("span", { class: "bc", text: code }), h("small", { text: r.barcode.type })))),
+        fact("Sold in", whereText(r))),
+      src ? h("figure", { class: "imported__photo" },
+        h("img", { src, alt: r.name, loading: "lazy", decoding: "async" }),
+        h("figcaption", { text: `Photo: ${r.image.credit}. ${r.image.license}. Resized.` })) : null,
+      h("h2", { text: "Where it comes from" }),
+      h("p", { text: r.attribution }),
+      h("p", null, `Licence: ${r.license}. This is not ShelfLib's CC0 data. `, h("a", { href: "#/credits", text: "Credits" }), " explains the terms."),
+      h("p", null, httpsLink(r.source_url, `See it on ${r.source}`)),
+      h("div", { class: "form-end" },
+        h("a", { class: "btn btn--primary", href: "#/contribute/product?barcode=" + encodeURIComponent(code) }, icon("i-plus"), "Have the pack? Add it to ShelfLib"))));
   }
 
   function notFound(view, message, suggestion) {
@@ -508,6 +568,7 @@
     const scanBox = h("div");
     const list = h("ul", { class: "rows-list" });
     const more = h("div", { class: "more" });
+    const imported = h("section", { class: "imported-group", "aria-labelledby": "imported-title", hidden: true });
 
     const n = pool.length;
     // The page's CSP forbids style attributes, so the bar length goes through the CSSOM.
@@ -547,7 +608,7 @@
       h("div", { class: "stock__head", "aria-hidden": "true" },
         h("span"), h("span", { text: "Product" }), h("span", { text: "Size" }), h("span", { text: "Barcode" }),
         h("span", { class: "col-dept", text: cat ? "Sold in" : "Department" }), h("span", { text: "Status" })),
-      list, more));
+      list, more, imported));
 
     function matches() {
       let rows = st.q.trim() ? search(st.q, pool) : pool.map((product) => ({ product, at: 0 }));
@@ -574,13 +635,15 @@
           `Show ${Math.min(PAGE_SIZE, left)} more`));
       }
       const scanned = paintScan(rows);
+      const ext = paintImported();
       if (!rows.length && !scanned) {
         const name = st.q.trim();
         const digits = digitsOf(name);
         list.append(h("li", null, h("div", { class: "empty" },
           box(null),
-          h("h2", { text: digits ? `No barcode starting ${digits}` : name ? `Nothing called “${name}” yet` : "Nothing matches these filters" }),
-          h("p", { text: digits
+          h("h2", { text: ext && digits ? "Not in the ShelfLib catalogue" : ext ? `Nothing called “${name}” in the catalogue` : digits ? `No barcode starting ${digits}` : name ? `Nothing called “${name}” yet` : "Nothing matches these filters" }),
+          h("p", { text: ext ? "Imported records match, below. Nobody at ShelfLib has checked them. If you have the pack, you can add it."
+            : digits
             ? "Keep typing the full number, or press Enter if you scanned it."
             : name ? "Check the spelling, or try another name or the brand. If it is truly missing, you can add it in a few minutes." : "Remove a filter to see more products." }),
           h("div", { class: "form-end" },
@@ -593,6 +656,31 @@
       if (st.need) p.set("need", st.need);
       const qs = p.toString();
       history.replaceState(null, "", "#" + (cat ? "/c/" + cat : "/") + (qs ? "?" + qs : ""));
+    }
+    // Imported matches sit under the catalogue results, labelled so they cannot pass for checked records.
+    function paintImported() {
+      imported.replaceChildren();
+      let hits = !cat && st.q.trim() && !st.need ? searchExternal(st.q, 1000) : [];
+      if (st.country) hits = hits.filter(({ product }) => !(product.sold_in && product.sold_in.length) || product.sold_in.includes(st.country));
+      hits = hits.slice(0, 20);
+      imported.hidden = !hits.length;
+      if (!hits.length) return false;
+      const digits = digitsOf(st.q);
+      imported.append(
+        h("h2", { id: "imported-title", text: "Imported, not checked" }),
+        h("p", { class: "imported-group__note", text: "From other open projects, under their own licences. Nobody at ShelfLib has checked these." }),
+        h("ul", { class: "rows-list" }, hits.map(({ product: r }) => h("li", null,
+          h("a", { class: "row row--imported", href: "#/x/" + r.barcode.gtin14 },
+            box(r),
+            h("span", null,
+              h("span", { class: "row__name" }, digits ? r.name : marked(r.name, st.q)),
+              h("span", { class: "row__brand" }, r.brand || h("span", { class: "dash", text: "No brand" }),
+                h("span", { class: "bc-inline", text: " · " + r.source }))),
+            h("span", { class: "row__size" }, sizeLabel(r) || r.quantity || h("span", { class: "dash", text: "–" })),
+            h("span", { class: "row__bc" }, digits ? marked(r.barcode.code, digits) : r.barcode.code),
+            h("span", { class: "row__cell row__cell--dept", text: r.source }),
+            h("span", { class: "row__status" }, h("span", { class: "tag", text: "Imported" })))))));
+      return true;
     }
     // A full, valid barcode that no product has: say so, and offer the two ways to fix it.
     function paintScan(rows) {
@@ -615,13 +703,17 @@
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       const found = lookup(input.value);
-      if (found) { e.preventDefault(); location.hash = "#/p/" + found.slug; }
+      if (found) { e.preventDefault(); location.hash = "#/p/" + found.slug; return; }
+      const code = digitsOf(input.value);
+      const ext = code && !barcodeProblem(code) && db.extByGtin.get(gtin14(code));
+      if (ext) { e.preventDefault(); location.hash = "#/x/" + ext.barcode.gtin14; }
     });
     select.addEventListener("change", () => { st.country = select.value; st.shown = PAGE_SIZE; paint(); });
     for (const [k, chip] of Object.entries(chips)) {
       chip.addEventListener("click", () => { st.need = st.need === k ? "" : k; st.shown = PAGE_SIZE; paint(); });
     }
     clearBtn.addEventListener("click", reset);
+    onExternalReady = paint;
     paint();
   }
 
@@ -1270,7 +1362,15 @@
               h("span", { text: code ? code : at > 0 && p.aliases && p.aliases[at - 1] ? "Also called " + p.aliases[at - 1].name : (p.brand || catName(p.category)) })),
             h("span", { class: "palette__side num", text: sizeLabel(p) })));
         }
-        const exact = hits.some((x) => x.score >= 100);
+        const extHits = searchExternal(q, 5);
+        if (extHits.length) group("Imported, not checked");
+        for (const { product: r } of extHits) {
+          add("#/x/" + r.barcode.gtin14, h("li", { class: "palette__opt", role: "option" }, box(r),
+            h("span", { class: "palette__main" }, h("b", { text: r.name }),
+              h("span", { text: digits ? r.barcode.code : r.brand || r.barcode.code })),
+            h("span", { class: "palette__side", text: r.source })));
+        }
+        const exact = hits.some((x) => x.score >= 100) || extHits.some((x) => x.score >= 100);
         const pages = digits ? [] : PAGES.filter(([title]) => normalise(title).includes(normalise(q)));
         const offerCode = !exact && digits && !barcodeProblem(digits);
         if (pages.length || offerCode || (!exact && !digits)) group(hits.length ? "More" : digits ? "No product has this barcode yet" : "Nothing called that yet");
@@ -1299,6 +1399,7 @@
       options[active].node.scrollIntoView({ block: "nearest" });
     }
     input.addEventListener("input", paint);
+    repaintPalette = () => { if (dialog.open) paint(); };
     input.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") { e.preventDefault(); setActive(active + 1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); setActive(active - 1); }
