@@ -18,8 +18,10 @@ The jobs, most needed first:
   different barcodes.
 - **Photos are your own**, of a real pack. Not from shop or brand websites, Google Images,
   Unsplash, Pexels or Instagram, and never AI-generated.
-- **Nothing copied from Open Food Facts.** It is a great project, but its licence would follow
-  its data into ShelfLib and end the "use it freely" promise.
+- **Nothing copied from Open Food Facts into `data/`.** It is a great project, but its licence
+  would follow its data into the catalogue and end the "use it freely" promise. That is why
+  ShelfLib keeps the records it imports from Open Food Facts in a separate folder,
+  `external/`, under their own licence.
 
 ## Adding a product by hand
 
@@ -78,6 +80,32 @@ Barcodes and photos sent through the site arrive as issues titled "Barcode: ..."
 Within a few minutes the change is in the catalogue, the issue is closed with a thank-you, and
 the site and API show it. If something is wrong, the issue gets a comment saying what to fix
 and the label is removed. To turn one down, close the issue as "not planned" with a reason.
+
+## For maintainers: imported records
+
+The records in `external/` come from Open Food Facts, Open Beauty Facts and Open Products
+Facts. Nobody edits them by hand.
+
+**Re-import.** Run `python tools/import_off.py` by hand. Add `--no-images` to skip photos. It
+is the only code in the repository that uses the network, and CI never runs it. It waits
+between requests and retries when a source is briefly unavailable. It replaces each source's
+records and photos in full, or changes nothing if a fetch fails. It prints how many records it
+saw, kept and dropped, and why. Then run `python tools/validate.py`, and review and commit
+the result like any other change.
+
+**Remove a wrong imported record.**
+
+1. Add its barcode and a reason to `external/exclude.yaml`:
+
+```yaml
+- barcode: "40822938"
+  reason: Name is for a different product.
+```
+
+2. Re-run the importer, which skips excluded barcodes. Or delete the record's line from
+   `external/<source>/products.jsonl` and lower `records` for that source in
+   `external/sources.yaml` by one.
+3. Run `python tools/validate.py`. It refuses a record whose barcode is on the list.
 
 ## Working on the code
 

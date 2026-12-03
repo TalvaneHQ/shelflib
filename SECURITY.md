@@ -62,6 +62,32 @@ Files and images:
 
 These checks are tested against real attack samples in `tests/test_security.py`.
 
+## Imported records (`external/`)
+
+ShelfLib also publishes records imported from Open Food Facts, Open Beauty Facts and Open
+Products Facts. That data is untrusted.
+
+The importer (`tools/import_off.py`) is fenced:
+
+- It runs by hand, never in CI or the build. Everything else in the repository works offline.
+- It contacts only three fixed HTTPS hosts (`world.openfoodfacts.org`,
+  `world.openbeautyfacts.org`, `world.openproductsfacts.org`) and those projects' own image
+  hosts. It ignores proxy settings in the environment.
+- Redirects are refused.
+- Answers over 5 MB and photos over 2 MB are dropped.
+- Only JSON answers are read, and only a few named fields are kept.
+- A failed fetch changes nothing: each source's folder is replaced in full or not at all.
+
+Imported records then pass the same checks as contributions, in `tools/validate.py`:
+
+- Names, brands and quantities pass the text checks above. Barcodes pass the barcode checks.
+- Only the expected files may exist in `external/`: no symlinks, no hidden files. Each line is a JSON object with only known fields and length limits.
+- A barcode on `external/exclude.yaml` is refused.
+- Every photo must be a real JPEG that decodes fully, within the size and pixel limits. During
+  the build it is **re-drawn from its pixels into a new WebP file**, like every other image.
+
+The site shows imported text with `textContent` only, never `innerHTML`.
+
 ## How the project itself is protected
 
 - Pull requests, including from forks, run with **read-only** permissions and no secrets.
@@ -102,6 +128,10 @@ ShelfLib's checks are strong, but treat any outside data as untrusted. Use your 
 normal escaping when you display text (Django templates and React do this by default). Do not
 mark ShelfLib text as "safe" or insert it with `innerHTML`. If you load images straight from
 our CDN, a normal `<img>` tag is all you need.
+
+Imported records (`api/v1/external/`) are unchecked: nobody at ShelfLib has compared them with
+a pack. They pass the checks above, but a name can still be wrong. Show them as suggestions,
+let the shopkeeper confirm, and show their attribution line.
 
 Results from the optional online lookup come from outside ShelfLib and are not checked by our
 contribution rules. The packages clean them as described above, but treat them with the same
