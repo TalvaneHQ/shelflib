@@ -82,6 +82,11 @@ The importer (`tools/import_off.py`) is fenced:
   server is retried twice, with 10 and 60 seconds between tries (or the time it asks for, at
   most 5 minutes). A notice that anonymous requests are limited is not retried. If every
   source fails, nothing changes.
+- A source can instead be read from its bulk export file, which a maintainer downloads by hand
+  and gives with `--export`. The importer never downloads it. The file is read as a stream of
+  plain text, line by line. It is never executed and never unpacked to disk. Its rows go
+  through the same checks as search answers, and a line over 1,000,000 characters is skipped.
+  The hosts the importer contacts are the same as above.
 
 Imported records then pass the same checks as contributions, in `tools/validate.py`:
 

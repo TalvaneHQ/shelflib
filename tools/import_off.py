@@ -1,16 +1,26 @@
 """Fetch products tagged Nigeria or Ghana from Open Food Facts and its sister projects.
 
-Run by hand: python tools/import_off.py [repo_root] [--no-images]
+Run by hand: python tools/import_off.py [repo_root] [--no-images] [--export SOURCE=PATH ...]
 
 This is the only code in the repository that uses the network. Everything it gets is
 untrusted: every record is cleaned and checked before it is written, and external/<source>/
 is replaced in full (staged beside it, then swapped in) or not touched at all. A source that
 cannot be fetched keeps its folder as it was; the others are still imported.
+
+A source can be read from its bulk export file instead of from its search API, for example
+when the host limits anonymous search and points bots to the export. Download the file by
+hand (the importer never downloads it) and give it with --export, once per source, for
+example --export openfoodfacts=en.openfoodfacts.org.products.csv.gz. The file is tab-separated
+text with a header line, plain or gzip-compressed (by a .gz name). It is read as a stream,
+line by line, never executed and never unpacked to disk. A source with an export does not
+contact its search API at all. Each row goes through the same checks as an API answer, and
+photos are still fetched from the projects' image hosts.
 """
 from __future__ import annotations
 
 import collections
 import datetime
+import gzip
 import http.client
 import json
 import os
@@ -21,6 +31,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,6 +72,9 @@ IMAGE_RETRY_WAITS = (5.0,)
 RETRY_STATUSES = (429, 502, 503, 504)
 MAX_RETRY_AFTER = 300.0  # longest wait a Retry-After header can ask for
 BULK_NOTICE = "freely downloaded"  # the 503 page that tells anonymous clients to use the bulk download
+MAX_EXPORT_LINE = 1_000_000  # characters; a longer line in an export file is skipped
+EXPORT_REQUIRED = ("code", "product_name", "countries_tags")
+EXPORT_TAGS = ("en:nigeria", "en:ghana")
 BULK_MESSAGE = "the source is limiting anonymous requests; use its bulk download"
 
 
@@ -268,6 +282,84 @@ def collect(source: str, excluded: set[str], fetch=fetch_json, sleep=time.sleep)
     return records, images, counts
 
 
+def _export_lines(handle):
+    """Yield each line of an open text file without its newline. A line longer than
+    MAX_EXPORT_LINE is yielded as None, and the rest of it is read in small pieces and dropped."""
+    while True:
+        line = handle.readline(MAX_EXPORT_LINE + 1)
+        if not line:
+            return
+        if len(line) > MAX_EXPORT_LINE and not line.endswith("\n"):
+            while True:
+                rest = handle.readline(65536)
+                if not rest or rest.endswith("\n"):
+                    break
+            yield None
+            continue
+        yield line[:-1] if line.endswith("\n") else line
+
+
+def collect_from_export(source: str, path: Path, excluded: set[str]):
+    """Like collect, but reads the source's bulk export file (tab-separated, optionally .gz).
+    The file is untrusted: read as a stream, never unpacked, every row checked by to_record."""
+    path = Path(path)
+    records: dict[str, dict] = {}
+    images: dict[str, str] = {}
+    counts: collections.Counter = collections.Counter()
+    seen_codes: set[str] = set()
+    try:
+        opener = gzip.open if path.name.endswith(".gz") else open
+        with opener(path, "rt", encoding="utf-8", errors="replace", newline="\n") as handle:
+            lines = _export_lines(handle)
+            header = next(lines, None)
+            if not header or not header.strip():
+                raise ImportFailed(f"{path.name}: the export file has no header line")
+            names = [n.strip() for n in header.split("\t")]
+            missing = [c for c in EXPORT_REQUIRED if c not in names]
+            if missing:
+                raise ImportFailed(f"{path.name}: the export file has no column: {', '.join(missing)}")
+            col = {name: names.index(name) for name in (*EXPORT_REQUIRED, "brands", "quantity", "image_url")
+                   if name in names}
+            need = max(col[c] for c in EXPORT_REQUIRED)
+            for line in lines:
+                fields = None if line is None else line.rstrip("\r").split("\t")
+                if fields is None or len(fields) <= need:
+                    counts["malformed row"] += 1
+                    continue
+                tags = [t.strip() for t in fields[col["countries_tags"]].split(",")]
+                if not any(t in EXPORT_TAGS for t in tags):
+                    continue
+                counts[SEEN] += 1
+                raw: dict = {"countries_tags": tags}
+                for name, field in (("code", "code"), ("product_name", "product_name"), ("brands", "brands"),
+                                    ("quantity", "quantity"), ("image_front_url", "image_url")):
+                    if field in col and col[field] < len(fields) and fields[col[field]] != "":
+                        raw[name] = fields[col[field]]
+                code = raw.get("code")
+                if code in seen_codes:
+                    counts["duplicate row"] += 1
+                    continue
+                if code is not None:
+                    seen_codes.add(code)
+                rec, reason = to_record(raw, source, excluded)
+                if rec is None:
+                    counts[reason] += 1
+                    continue
+                key = rec["gtin14"]
+                if key in records:
+                    counts["duplicate row"] += 1
+                    continue
+                records[key] = rec
+                url = image_url_of(raw)
+                if url:
+                    images[key] = url
+    except ImportFailed:
+        raise
+    except (OSError, EOFError, zlib.error) as exc:  # missing file, not gzip, truncated, bad data
+        raise ImportFailed(f"{path.name}: could not read the export file: {type(exc).__name__}: {exc}") from exc
+    return records, images, counts
+
+
 # ---------- the run ----------
 def _stage_source(stage: Path, key: str, records: dict, image_urls: dict, images: bool,
                   fetch_image, sleep, tally: dict) -> int:
@@ -310,8 +402,10 @@ def _save_image(folder: Path, name: str, url: str, fetch_image) -> bool:
 
 
 def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_bytes,
-        sleep=time.sleep, today: str | None = None) -> dict:
+        sleep=time.sleep, today: str | None = None,
+        exports: dict[str, Path] | None = None) -> dict:
     root = Path(root)
+    exports = exports or {}
     base = root / EXTERNAL_DIR
     sources_path = base / "sources.yaml"
     today = today or datetime.date.today().isoformat()
@@ -326,11 +420,16 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
     failed: dict[str, str] = {}
     seen = 0
     dropped: collections.Counter = collections.Counter()
-    for n, key in enumerate(HOSTS):
-        if n:
+    used_api = False
+    for key in HOSTS:
+        if key not in exports and used_api:
             sleep(SEARCH_GAP_SECONDS)
         try:
-            records, image_urls, counts = collect(key, excluded, fetch, sleep)
+            if key in exports:
+                records, image_urls, counts = collect_from_export(key, exports[key], excluded)
+            else:
+                used_api = True
+                records, image_urls, counts = collect(key, excluded, fetch, sleep)
         except ImportFailed as exc:
             failed[key] = str(exc)
             continue
@@ -439,15 +538,43 @@ def _swap(base: Path, stage: Path, keys: list[str]) -> None:
         raise
 
 
+def _parse_args(argv: list[str]):
+    """(root or None, images, exports) or None when the usage is wrong."""
+    positional: list[str] = []
+    exports: dict[str, Path] = {}
+    images = True
+    it = iter(argv)
+    for arg in it:
+        if arg == "--no-images":
+            images = False
+        elif arg == "--export" or arg.startswith("--export="):
+            value = arg[len("--export="):] if arg.startswith("--export=") else next(it, "")
+            source, _, name = value.partition("=")
+            if source not in HOSTS or not name or source in exports or not Path(name).is_file():
+                return None
+            exports[source] = Path(name)
+        elif arg.startswith("--"):
+            return None
+        else:
+            positional.append(arg)
+    if len(positional) > 1:
+        return None
+    return (Path(positional[0]) if positional else ROOT), images, exports
+
+
 def main(argv: list[str]) -> int:
-    args = [a for a in argv if not a.startswith("--")]
-    unknown = [a for a in argv if a.startswith("--") and a != "--no-images"]
-    if unknown or len(args) > 1:
-        print("usage: python tools/import_off.py [repo_root] [--no-images]", file=sys.stderr)
+    parsed = _parse_args(argv)
+    if parsed is None:
+        print("usage: python tools/import_off.py [repo_root] [--no-images] [--export SOURCE=PATH ...]\n"
+              f"  SOURCE is one of: {', '.join(HOSTS)}; each at most once; PATH must be a file",
+              file=sys.stderr)
         return 2
-    root = Path(args[0]) if args else ROOT
+    root, images, exports = parsed
+    for key in HOSTS:
+        how = f"export file {exports[key].name}" if key in exports else "search API"
+        print(f"{key}: reading from {how}")
     try:
-        result = run(root, images="--no-images" not in argv)
+        result = run(root, images=images, exports=exports)
     except ImportFailed as exc:
         print(f"Import failed, nothing was changed: {exc}", file=sys.stderr)
         return 1

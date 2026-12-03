@@ -98,6 +98,15 @@ nothing changes. A barcode stays in one source only, counting the sources that w
 refreshed. It prints how many records it saw, kept and dropped, and why. Then run `python tools/validate.py`, and review and commit
 the result like any other change.
 
+**When a source limits anonymous requests.** Open Food Facts refuses anonymous search and
+points bots to its bulk export. Download the export by hand from the project's data page
+(<https://world.openfoodfacts.org/data>, file `en.openfoodfacts.org.products.csv.gz`, about
+1.5 GB) and pass it with `--export openfoodfacts=<path>`. The option can be given once for
+each source. A source given an export is read from that file and its search API is not
+contacted. The other sources still use the search API. The importer does not download the
+export itself. Do not commit the export file. The command prints, for each source, whether it
+was read from the search API or from an export file.
+
 **Remove a wrong imported record.**
 
 1. Add its barcode and a reason to `external/exclude.yaml`:

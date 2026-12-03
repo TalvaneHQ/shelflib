@@ -264,3 +264,18 @@ The licence wording is a draft. It still needs a lawyer's read, after release.
 - The shape of the small external search index, and how search scores imported rows.
 - Styling of the credits page and the imported-record page, within the existing design.
 - Whether the first real import is one commit or split by source.
+
+## Addendum, 3 December 2026
+
+Why: the Open Food Facts host limits anonymous search and tells bots to use its bulk data
+export instead, so the importer could not read the food source from the search API.
+
+What: `tools/import_off.py` takes `--export SOURCE=PATH`, once per source. A source given an
+export file (tab-separated text, optionally gzip-compressed) is read from that file, line by
+line, and its search API is not contacted. Sources without an export use the search API as
+before. A maintainer downloads the export by hand; the importer does not. A problem with an
+export file fails that source only and leaves its folder as it was.
+
+Unchanged: the fixed hosts, the image hosts and the other fences, and every record check.
+Each export row goes through `to_record` like an API answer, photos are still fetched from
+the image hosts with the same checks, and the result must pass `validate_external`.

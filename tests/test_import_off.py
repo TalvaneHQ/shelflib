@@ -615,3 +615,150 @@ def test_bulk_download_notice_not_retried(monkeypatch):
 def test_plain_503_still_retried(monkeypatch):
     waits_for(monkeypatch, {})
     assert import_off.RETRY_WAITS == (10.0, 60.0) and 500 not in import_off.RETRY_STATUSES
+
+
+# ---------- bulk export files ----------
+import gzip  # noqa: E402
+
+from import_off import collect_from_export  # noqa: E402
+
+BEAUTY_HOST = "world.openbeautyfacts.org"
+HEADER = ["url", "image_url", "countries_tags", "quantity", "code", "brands", "product_name", "extra"]
+
+
+def export_row(code="40822938", name="Fanta", tags="en:nigeria,en:austria", brands="Fanta, Coca-Cola",
+               quantity="500 ml", image="") -> str:
+    row = {"url": "u", "image_url": image, "countries_tags": tags, "quantity": quantity, "code": code,
+           "brands": brands, "product_name": name, "extra": "x"}
+    return "\t".join(row[h] for h in HEADER)
+
+
+def write_export(path: Path, rows: list[str], header: list[str] = HEADER) -> Path:
+    text = "\t".join(header) + "\n" + "".join(r + "\n" for r in rows)
+    if path.name.endswith(".gz"):
+        path.write_bytes(gzip.compress(text.encode("utf-8")))
+    else:
+        path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", ["en.off.csv", "en.off.csv.gz"])
+def test_export_matches_to_record(tmp_path, name):
+    path = write_export(tmp_path / name, [
+        export_row(image=IMG), export_row("5449000000996", "Coca-Cola", "en:ghana", "", ""),
+        export_row("4006381333931", "Stabilo", "en:france"), export_row("4000000000000", "Other", "")])
+    records, images, counts = collect_from_export("openfoodfacts", path, set())
+    want, _ = to_record({"code": "40822938", "product_name": "Fanta", "brands": "Fanta, Coca-Cola",
+                         "quantity": "500 ml", "countries_tags": ["en:nigeria", "en:austria"]},
+                        "openfoodfacts", set())
+    assert records["00000040822938"] == want
+    assert records["05449000000996"]["sold_in"] == ["GH"]
+    assert "brand" not in records["05449000000996"] and "quantity" not in records["05449000000996"]
+    assert sorted(records) == ["00000040822938", "05449000000996"]
+    assert images == {"00000040822938": IMG}
+    assert dict(counts) == {"seen": 2}
+
+
+@pytest.mark.parametrize("image", ["http://images.openfoodfacts.org/a.jpg", "https://example.org/a.jpg"])
+def test_export_image_url_checked(tmp_path, image):
+    path = write_export(tmp_path / "e.csv", [export_row(image=image)])
+    records, images, _ = collect_from_export("openfoodfacts", path, set())
+    assert list(records) == ["00000040822938"] and images == {}
+
+
+def test_export_hostile_rows(repo, tmp_path):
+    rows = [export_row("40822938", "<b>Milo</b> {{7*7}} Drink"), export_row("5449000000996", "=SUM(A1)"),
+            export_row("4006381333931", "a" * 50_000), export_row("4082293X", "Bad code"),
+            export_row("", "No code"), export_row("7622210449283", 'The "Big" one'),
+            "short\tline", export_row("4000539000003", "x" * 1_000_001), "", "\t\t"]
+    path = write_export(tmp_path / "e.csv.gz", rows)
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert counts["malformed row"] >= 3 and counts["bad barcode"] == 2
+    assert records["07622210449283"]["name"] == 'The "Big" one'
+    assert records["04006381333931"]["name"] == "a" * 100
+    result = run(repo, fetch=make_fetch({}), fetch_image=no_image, sleep=no_sleep, today="2026-12-03",
+                 exports={"openfoodfacts": path})
+    assert result["failed"] == {} and result["kept"] == len(records)
+    errors, _, found = validate_external(repo, set())
+    assert errors == [] and len(found) == len(records)
+
+
+def test_export_long_line_skipped_whole(tmp_path):
+    long_line = export_row("4000539000003", "Fine") + "\t" + "y" * 2_500_000
+    path = write_export(tmp_path / "e.csv", [long_line, export_row()])
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert list(records) == ["00000040822938"] and counts["malformed row"] == 1
+
+
+def test_export_duplicate_barcode_first_wins(tmp_path):
+    path = write_export(tmp_path / "e.csv", [export_row(name="First"), export_row(name="Second")])
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert records["00000040822938"]["name"] == "First" and counts["duplicate row"] == 1
+
+
+def test_run_with_export_skips_that_search(repo, tmp_path):
+    path = write_export(tmp_path / "food.csv.gz", [export_row(image=IMG)])
+    calls = []
+
+    def fetch(url):
+        calls.append(urlsplit(url).hostname)
+        assert urlsplit(url).hostname != FOOD, "the food search API must not be contacted"
+        return {"products": [prod("5449000000996", "Lotion")] if urlsplit(url).hostname == BEAUTY_HOST
+                and "nigeria" in url else []}
+    result = run(repo, fetch=fetch, fetch_image=lambda u, n: jpeg(), sleep=no_sleep, today="2026-12-03",
+                 exports={"openfoodfacts": path})
+    assert result["failed"] == {} and result["kept"] == 2 and result["images"] == 1
+    assert result["per_source"] == {"openfoodfacts": 1, "openbeautyfacts": 1, "openproductsfacts": 0}
+    assert set(calls) == {BEAUTY_HOST, "world.openproductsfacts.org"}
+    assert lines(repo)[0]["image"] == "00000040822938.jpg"
+    assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Lotion"]
+    sources = yaml.safe_load((repo / "external" / "sources.yaml").read_text())
+    assert [(s["fetched"], s["records"]) for s in sources] == [("2026-12-03", 1)] * 2 + [("2026-12-03", 0)]
+    assert validate_external(repo, set())[0] == []
+
+
+def test_bad_exports_fail_only_that_source(repo, tmp_path):
+    corrupt = tmp_path / "bad.csv.gz"
+    corrupt.write_bytes(b"this is not gzip")
+    nocol = write_export(tmp_path / "nocol.csv", [export_row()], header=["code", "product_name", "x"])
+    empty = tmp_path / "empty.csv"
+    empty.write_bytes(b"")
+    seed_existing(repo)
+    for path in (corrupt, nocol, empty, tmp_path / "missing.csv"):
+        before = {p: b for p, b in snapshot(repo).items() if "/openfoodfacts/" in p}
+        result = run(repo, fetch=make_fetch({(BEAUTY, "nigeria", 1): [prod("40822938", "Cream")]}),
+                     fetch_image=no_image, sleep=no_sleep, today="2026-12-03", exports={"openfoodfacts": path})
+        assert list(result["failed"]) == ["openfoodfacts"] and path.name in result["failed"]["openfoodfacts"]
+        assert {p: b for p, b in snapshot(repo).items() if "/openfoodfacts/" in p} == before
+        assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Cream"]
+
+
+def test_missing_column_message(tmp_path):
+    path = write_export(tmp_path / "e.csv", [], header=["code", "product_name"])
+    with pytest.raises(ImportFailed, match="countries_tags"):
+        collect_from_export("openfoodfacts", path, set())
+
+
+def test_cli_export_usage_errors(repo, tmp_path, capsys):
+    good = write_export(tmp_path / "e.csv", [export_row()])
+    before = snapshot(repo)
+    for argv in (["--export", f"nosuch={good}"], ["--export", f"openfoodfacts={good}", "--export",
+                                                  f"openfoodfacts={good}"],
+                 ["--export", f"openfoodfacts={tmp_path / 'missing.csv'}"], ["--export", "openfoodfacts"],
+                 ["--export"]):
+        assert import_off.main([str(repo), *argv]) == 2
+    assert snapshot(repo) == before
+    assert not [p for p in (repo / "external").iterdir() if p.name.startswith(".")]
+
+
+def test_cli_reports_how_each_source_was_read(repo, tmp_path, monkeypatch, capsys):
+    good = write_export(tmp_path / "food.csv", [export_row()])
+    seen = {}
+    monkeypatch.setattr(import_off, "run", lambda root, **k: seen.update(k) or {
+        "seen": 1, "kept": 1, "dropped": {}, "images": 0, "image_failures": 0,
+        "per_source": {"openfoodfacts": 1}, "failed": {}})
+    assert import_off.main([str(repo), "--export", f"openfoodfacts={good}", "--no-images"]) == 0
+    out = capsys.readouterr().out
+    assert "openfoodfacts: reading from export file food.csv" in out and str(tmp_path) not in out
+    assert "openbeautyfacts: reading from search API" in out
+    assert seen == {"images": False, "exports": {"openfoodfacts": good}}
