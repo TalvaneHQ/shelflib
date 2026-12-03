@@ -1,0 +1,363 @@
+"""The importer. No test opens a socket: fetch, fetch_image and sleep are always fakes."""
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import yaml
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+import import_off  # noqa: E402
+from external import validate_external  # noqa: E402
+from import_off import ImportFailed, collect, image_url_of, run, to_record  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "off"
+GOOD = {"code": "40822938", "product_name": "Fanta 0,5", "brands": "Fanta, Coca-Cola", "quantity": "500 ml",
+        "countries_tags": ["en:nigeria", "en:austria"]}
+IMG = "https://images.openfoodfacts.org/images/products/40822938/front_en.3.400.jpg"
+
+
+def jpeg(size=(200, 200), fmt="JPEG") -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, (200, 120, 40)).save(buf, fmt)
+    return buf.getvalue()
+
+
+def prod(code="40822938", name="Fanta", tags=("en:nigeria",), **extra) -> dict:
+    return {"code": code, "product_name": name, "countries_tags": list(tags), **extra}
+
+
+def make_fetch(answers: dict, calls: list | None = None):
+    """answers: {(host, country, page): products list}. Anything else is an empty page."""
+    def fetch(url: str) -> dict:
+        parts = urlsplit(url)
+        q = parse_qs(parts.query)
+        key = (parts.hostname, q["countries_tags_en"][0], int(q["page"][0]))
+        if calls is not None:
+            calls.append(key)
+        value = answers.get(key, [])
+        if isinstance(value, Exception):
+            raise value
+        return {"products": value}
+    return fetch
+
+
+FOOD = "world.openfoodfacts.org"
+BEAUTY = "world.openbeautyfacts.org"
+
+
+@pytest.fixture()
+def repo(tmp_path: Path) -> Path:
+    shutil.copytree(ROOT / "external", tmp_path / "external")
+    return tmp_path
+
+
+def no_sleep(_seconds):
+    pass
+
+
+def no_image(url, limit):
+    raise ImportFailed("no images in this test")
+
+
+def do_run(repo, answers, **kw):
+    kw.setdefault("fetch_image", no_image)
+    kw.setdefault("sleep", no_sleep)
+    kw.setdefault("today", "2026-12-03")
+    return run(repo, fetch=make_fetch(answers), **kw)
+
+
+def lines(repo: Path, source="openfoodfacts") -> list[dict]:
+    path = repo / "external" / source / "products.jsonl"
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+
+
+# ---------- to_record ----------
+def test_to_record_good():
+    assert to_record(GOOD, "openfoodfacts", set()) == ({
+        "gtin14": "00000040822938", "code": "40822938", "name": "Fanta 0,5", "brand": "Fanta",
+        "quantity": "500 ml", "size": {"amount": 500, "unit": "ml"}, "sold_in": ["NG"],
+        "source": "openfoodfacts"}, None)
+
+
+def test_english_name_preferred():
+    rec, _ = to_record({**GOOD, "product_name": "Agua embotellada", "product_name_en": "Bottled water"},
+                       "openfoodfacts", set())
+    assert rec["name"] == "Bottled water"
+
+
+@pytest.mark.parametrize("raw,reason", [
+    (["not", "a", "dict"], "not a product object"),
+    ({**GOOD, "code": "4082293X"}, "bad barcode"),
+    ({**GOOD, "code": 40822938}, "bad barcode"),
+    ({**GOOD, "code": "40822939"}, "bad barcode"),
+    ({**GOOD, "code": "2000000000008"}, "bad barcode"),
+    ({**GOOD, "code": "0040822938"}, "bad barcode"),
+    ({**GOOD, "code": "00040822938"}, "bad barcode"),
+    ({**GOOD, "code": "٤٠٨٢٢٩٣٨"}, "bad barcode"),
+    ({k: v for k, v in GOOD.items() if k != "product_name"}, "no usable name"),
+    ({**GOOD, "product_name": "6156000010687"}, "no usable name"),
+    ({**GOOD, "product_name": "75cl"}, "no usable name"),
+    ({**GOOD, "product_name": "x"}, "no usable name"),
+    ({**GOOD, "product_name": "{{7*7}}"}, "no usable name"),
+    ({**GOOD, "product_name": ["a", "b"]}, "no usable name"),
+    ({**GOOD, "product_name": 12}, "no usable name"),
+    ({**GOOD, "countries_tags": ["en:france"]}, "not tagged Nigeria or Ghana"),
+    ({**GOOD, "countries_tags": "en:nigeria"}, "not tagged Nigeria or Ghana"),
+])
+def test_to_record_drops(raw, reason):
+    assert to_record(raw, "openfoodfacts", {"00012345678905"}) == (None, reason)
+
+
+@pytest.mark.parametrize("code", ["012345678905", "0012345678905", "00012345678905"])
+def test_excluded_in_any_zero_padded_form(code):
+    assert to_record({**GOOD, "code": code}, "openfoodfacts", {"00012345678905"}) == (None, "excluded")
+
+
+def test_hostile_text_cleaned_not_crashing(repo):
+    raw = {"code": "40822938", "product_name": "=<b>Milo</b>\u202e", "brands": "<script>", "quantity": "=1+1",
+           "countries_tags": ["en:ghana"]}
+    rec, _ = to_record(raw, "openfoodfacts", set())
+    assert rec["name"] == "bMilo/b"
+    long, _ = to_record({**raw, "product_name": "a" * 50_000}, "openfoodfacts", set())
+    assert long["name"] == "a" * 100
+    # Everything the importer writes for hostile input must pass the validator.
+    result = do_run(repo, {(FOOD, "nigeria", 1): [
+        {**raw, "countries_tags": ["en:nigeria"]},
+        {**raw, "code": "5449000000996", "product_name": "a" * 50_000, "brands": "\n,x", "quantity": "x" * 500},
+        {**raw, "code": "4006381333931", "product_name_en": "Milo \u202e\u200b\U0001f600", "brands": "&amp;"},
+    ]})
+    assert result["kept"] == 3
+    errors, _, records = validate_external(repo, set())
+    assert errors == [] and len(records) == 3
+
+
+def test_quantity_without_plain_size():
+    rec, _ = to_record({**GOOD, "quantity": "40 x 70 g"}, "openfoodfacts", set())
+    assert rec["quantity"] == "40 x 70 g"
+    assert "size" not in rec
+
+
+def test_image_url_of():
+    assert image_url_of({"image_front_url": IMG}) == IMG
+    for bad in (IMG.replace("https", "http"), "https://example.org/a.jpg", IMG + "?x=1",
+                "https://images.openfoodfacts.org/a@b.jpg", 5, None):
+        assert image_url_of({"image_front_url": bad}) is None
+    assert image_url_of("nope") is None
+
+
+# ---------- collect ----------
+def test_collect_pages_until_short_page():
+    calls, sleeps = [], []
+    answers = {(FOOD, "nigeria", 1): [prod(f"{i:08d}"[:-1] + "0") for i in range(100)],
+               (FOOD, "nigeria", 2): [prod() for _ in range(30)]}
+    collect("openfoodfacts", set(), make_fetch(answers, calls), sleeps.append)
+    assert calls == [(FOOD, "nigeria", 1), (FOOD, "nigeria", 2), (FOOD, "ghana", 1)]
+    assert sleeps == [6.0, 6.0]
+
+
+def test_collect_stops_at_max_pages(monkeypatch):
+    monkeypatch.setattr(import_off, "MAX_PAGES", 3)
+    calls = []
+    full = {(FOOD, c, p): [prod() for _ in range(100)] for c in ("nigeria", "ghana") for p in range(1, 10)}
+    collect("openfoodfacts", set(), make_fetch(full, calls), no_sleep)
+    assert len(calls) == 6
+
+
+def test_collect_merges_countries():
+    answers = {(FOOD, "nigeria", 1): [prod(tags=["en:nigeria", "en:ghana"], name="Fanta")],
+               (FOOD, "ghana", 1): [prod(tags=["en:ghana"], name="Fanta")]}
+    records, _, counts = collect("openfoodfacts", set(), make_fetch(answers), no_sleep)
+    assert list(records) == ["00000040822938"]
+    assert records["00000040822938"]["sold_in"] == ["GH", "NG"]
+    assert counts["seen"] == 2
+
+
+@pytest.mark.parametrize("answer", [{}, {"products": None}, {"products": "x"}, {"products": {"a": 1}}])
+def test_collect_bad_answer_is_failure(answer):
+    with pytest.raises(ImportFailed):
+        collect("openfoodfacts", set(), lambda url: answer, no_sleep)
+
+
+def test_collect_fixture_mix():
+    page = json.loads((FIXTURES / "food-nigeria-1.json").read_text())
+    empty = json.loads((FIXTURES / "empty.json").read_text())
+    records, images, counts = collect(
+        "openfoodfacts", set(), lambda url: page if "countries_tags_en=nigeria" in url else empty, no_sleep)
+    assert sorted(records) == ["00000040822938", "04006381333931", "05449000000996"]
+    assert records["05449000000996"]["name"] == "Coca-Cola Original"
+    assert records["04006381333931"]["name"] == "bStabilo/b"
+    assert dict(counts) == {"seen": 9, "bad barcode": 1, "no usable name": 2,
+                            "not tagged Nigeria or Ghana": 1, "not a product object": 1}
+    assert images == {"00000040822938": IMG}
+
+
+# ---------- run ----------
+def test_run_writes_sorted_jsonl_and_counts(repo):
+    answers = {(FOOD, "nigeria", 1): [prod("5449000000996", "Coca-Cola"), prod("40822938", "Fanta"),
+                                      prod("4082293X", "Bad"), "junk"]}
+    result = do_run(repo, answers)
+    assert result == {"seen": 4, "kept": 2, "dropped": {"bad barcode": 1, "not a product object": 1},
+                      "images": 0, "image_failures": 0,
+                      "per_source": {"openfoodfacts": 2, "openbeautyfacts": 0, "openproductsfacts": 0}}
+    assert [r["code"] for r in lines(repo)] == ["40822938", "5449000000996"]
+    errors, _, records = validate_external(repo, set())
+    assert errors == [] and len(records) == 2
+    sources = yaml.safe_load((repo / "external" / "sources.yaml").read_text())
+    assert [s["key"] for s in sources] == ["openfoodfacts", "openbeautyfacts", "openproductsfacts"]
+    assert [(s["fetched"], s["records"]) for s in sources] == [("2026-12-03", 2), ("2026-12-03", 0), ("2026-12-03", 0)]
+    assert sources[0]["license"] == "ODbL-1.0" and sources[0]["what"].startswith("Barcodes")
+    assert not [p for p in (repo / "external").iterdir() if p.name.startswith(".")]
+
+
+def test_run_prefers_first_source(repo):
+    answers = {(FOOD, "nigeria", 1): [prod("012345678905", "Food one")],
+               (BEAUTY, "nigeria", 1): [prod("0012345678905", "Beauty one")]}
+    result = do_run(repo, answers)
+    assert result["kept"] == 1
+    assert result["dropped"] == {"already in an earlier source": 1}
+    assert [r["name"] for r in lines(repo)] == ["Food one"]
+    assert lines(repo, "openbeautyfacts") == []
+    assert validate_external(repo, set())[0] == []
+
+
+def test_run_replaces_source_in_full(repo):
+    folder = repo / "external" / "openfoodfacts"
+    (folder / "images").mkdir(parents=True)
+    old = {"gtin14": "00000000000017", "code": "00000017", "name": "Old thing", "sold_in": ["NG"],
+           "source": "openfoodfacts", "image": "00000000000017.jpg"}
+    (folder / "products.jsonl").write_text(json.dumps(old) + "\n")
+    (folder / "images" / "00000000000017.jpg").write_bytes(jpeg())
+    do_run(repo, {(FOOD, "nigeria", 1): [prod("40822938", "Fanta")]})
+    assert [r["code"] for r in lines(repo)] == ["40822938"]
+    assert not (folder / "images" / "00000000000017.jpg").exists()
+    assert validate_external(repo, set())[0] == []
+
+
+def snapshot(repo: Path) -> dict:
+    return {str(p.relative_to(repo)): p.read_bytes() for p in sorted((repo / "external").rglob("*")) if p.is_file()}
+
+
+def seed_existing(repo: Path) -> None:
+    folder = repo / "external" / "openfoodfacts"
+    (folder / "images").mkdir(parents=True)
+    (folder / "products.jsonl").write_text("old\n")
+    (folder / "images" / "00000000000017.jpg").write_bytes(jpeg())
+
+
+def test_run_network_failure_leaves_files_alone(repo):
+    seed_existing(repo)
+    before = snapshot(repo)
+    answers = {(FOOD, "nigeria", 1): [prod() for _ in range(100)],
+               (FOOD, "nigeria", 2): ImportFailed("boom")}
+    with pytest.raises(ImportFailed):
+        do_run(repo, answers)
+    assert snapshot(repo) == before
+    assert sorted(p.name for p in (repo / "external").iterdir()) == sorted(
+        ["LICENSE.md", "exclude.yaml", "sources.yaml", "openfoodfacts"])
+
+
+def test_run_unexpected_error_while_writing_leaves_files_alone(repo, monkeypatch):
+    seed_existing(repo)
+    before = snapshot(repo)
+
+    def explode(*a, **k):
+        raise RuntimeError("disk on fire")
+    monkeypatch.setattr(import_off, "_save_image", explode)
+    answers = {(FOOD, "nigeria", 1): [prod(image_front_url=IMG)]}
+    with pytest.raises(RuntimeError):
+        do_run(repo, answers, fetch_image=lambda u, n: jpeg())
+    assert snapshot(repo) == before
+    assert not [p for p in (repo / "external").iterdir() if p.name.startswith(".")]
+
+
+@pytest.mark.parametrize("answer", [b"\x89PNG\r\n\x1a\n" + b"0" * 50, "raise", jpeg((50, 50)), b"", jpeg(fmt="PNG")])
+def test_bad_image_keeps_record(repo, answer):
+    def fetch_image(url, limit):
+        if answer == "raise":
+            raise ImportFailed("nope")
+        return answer
+    result = do_run(repo, {(FOOD, "nigeria", 1): [prod(image_front_url=IMG)]}, fetch_image=fetch_image)
+    assert result["images"] == 0 and result["image_failures"] == 1 and result["kept"] == 1
+    assert "image" not in lines(repo)[0]
+    assert not list((repo / "external" / "openfoodfacts").glob("images/*"))
+    assert validate_external(repo, set())[0] == []
+
+
+def test_good_image_saved(repo):
+    sleeps = []
+    answers = {(FOOD, "nigeria", 1): [prod(image_front_url=IMG), prod("5449000000996", "Coke", image_front_url=IMG)]}
+    result = do_run(repo, answers, fetch_image=lambda u, n: jpeg(), sleep=sleeps.append)
+    assert result["images"] == 2
+    assert lines(repo)[0]["image"] == "00000040822938.jpg"
+    assert (repo / "external" / "openfoodfacts" / "images" / "00000040822938.jpg").is_file()
+    assert 0.5 in sleeps
+    assert validate_external(repo, set())[0] == []
+
+
+def test_no_images_flag(repo):
+    called = []
+    do_run(repo, {(FOOD, "nigeria", 1): [prod(image_front_url=IMG)]}, images=False,
+           fetch_image=lambda u, n: called.append(u))
+    assert called == [] and "image" not in lines(repo)[0]
+
+
+# ---------- network guard ----------
+@pytest.mark.parametrize("url", [
+    "https://example.org/x", "http://world.openfoodfacts.org/x", "https://world.openfoodfacts.org:444/x",
+    "https://user@world.openfoodfacts.org/x", "ftp://world.openfoodfacts.org/x",
+])
+def test_fetch_refuses_other_hosts(monkeypatch, url):
+    def boom(*a, **k):
+        pytest.fail("a connection was attempted")
+    monkeypatch.setattr(import_off, "_open", boom)
+    with pytest.raises(ImportFailed):
+        import_off.fetch_json(url)
+    with pytest.raises(ImportFailed):
+        import_off.fetch_bytes(url, 10)
+
+
+class FakeResponse:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n):
+        return self.data[:n]
+
+
+def test_fetch_caps_size_and_parses(monkeypatch):
+    seen = {}
+
+    def opener(request, timeout):
+        seen["ua"] = request.get_header("User-agent")
+        return FakeResponse(b'{"products": []}')
+    monkeypatch.setattr(import_off, "_open", opener)
+    assert import_off.fetch_json("https://world.openfoodfacts.org/api") == {"products": []}
+    assert seen["ua"] == import_off.USER_AGENT
+    with pytest.raises(ImportFailed):
+        import_off.fetch_bytes("https://images.openfoodfacts.org/a.jpg", 5)
+    monkeypatch.setattr(import_off, "_open", lambda r, t: FakeResponse(b"[1]"))
+    with pytest.raises(ImportFailed):
+        import_off.fetch_json("https://world.openfoodfacts.org/api")
+    monkeypatch.setattr(import_off, "_open", lambda r, t: FakeResponse(b"not json"))
+    with pytest.raises(ImportFailed):
+        import_off.fetch_json("https://world.openfoodfacts.org/api")
+
+
+def test_redirects_refused():
+    handler = import_off._NoRedirect()
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None

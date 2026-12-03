@@ -1,0 +1,20 @@
+{
+  "count": 9,
+  "page": 1,
+  "page_size": 100,
+  "products": [
+    {"code": "40822938", "product_name": "Fanta 0,5", "brands": "Fanta, Coca-Cola", "quantity": "500 ml",
+     "countries_tags": ["en:nigeria", "en:austria"],
+     "image_front_url": "https://images.openfoodfacts.org/images/products/40822938/front_en.3.400.jpg"},
+    {"code": "5449000000996", "product_name": "Coca-Cola", "product_name_en": "Coca-Cola Original", "brands": "Coca-Cola",
+     "quantity": "40 x 70 g", "countries_tags": ["en:nigeria"]},
+    {"code": "4082293X", "product_name": "Bad barcode", "countries_tags": ["en:nigeria"]},
+    {"code": "5449000000996", "product_name": "Coca-Cola again", "countries_tags": ["en:nigeria"]},
+    {"code": "6156000010687", "product_name": "6156000010687", "countries_tags": ["en:nigeria"]},
+    {"code": "4006381333931", "product_name": "{{7*7}}", "countries_tags": ["en:nigeria"]},
+    {"code": "4006381333931", "product_name": "Stabilo Boss", "countries_tags": ["en:france"]},
+    "not an object",
+    {"code": "4006381333931", "product_name": "=<b>Stabilo</b>", "brands": "<script>", "quantity": "=1+1",
+     "countries_tags": ["en:nigeria"]}
+  ]
+}

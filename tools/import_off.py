@@ -1,0 +1,346 @@
+"""Fetch products tagged Nigeria or Ghana from Open Food Facts and its sister projects.
+
+Run by hand: python tools/import_off.py [repo_root] [--no-images]
+
+This is the only code in the repository that uses the network. Everything it gets is
+untrusted: every record is cleaned and checked before it is written, and external/<source>/
+is replaced in full (staged beside it, then swapped in) or not touched at all.
+"""
+from __future__ import annotations
+
+import collections
+import datetime
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import ROOT, clean_text, gtin14, parse_size, text_problems  # noqa: E402
+from external import EXTERNAL_DIR, EXTERNAL_MIN_IMAGE_SIDE, load_excluded, load_sources  # noqa: E402
+from validate import _check_image, barcode_problems  # noqa: E402
+
+HOSTS = {
+    "openfoodfacts": "world.openfoodfacts.org",
+    "openbeautyfacts": "world.openbeautyfacts.org",
+    "openproductsfacts": "world.openproductsfacts.org",
+}
+IMAGE_HOSTS = {
+    "images.openfoodfacts.org", "static.openfoodfacts.org",
+    "images.openbeautyfacts.org", "static.openbeautyfacts.org",
+    "images.openproductsfacts.org", "static.openproductsfacts.org",
+}  # same six hosts as _IMAGE_HOSTS in packages/python/src/shelflib/_online.py
+COUNTRIES = {"nigeria": "NG", "ghana": "GH"}
+PAGE_SIZE = 100
+MAX_PAGES = 60
+SEARCH_GAP_SECONDS = 6.0
+IMAGE_GAP_SECONDS = 0.5
+MAX_ANSWER_BYTES = 5_000_000
+MAX_IMAGE_BYTES = 2_000_000
+TIMEOUT_SECONDS = 30
+USER_AGENT = "ShelfLib-importer/0.1 (+https://github.com/TalvaneHQ/shelflib)"
+
+SEEN = "seen"  # key in the Counter that collect returns: products looked at, not dropped
+_CODE_RE = re.compile(r"[0-9]{8}|[0-9]{12,14}", re.ASCII)
+_IMAGE_RE = re.compile(r"https://([a-z0-9.-]+)/[A-Za-z0-9/._-]+\.(?:jpg|jpeg|png|webp)")
+
+
+class ImportFailed(Exception):
+    """The run cannot continue. Nothing under external/ has been changed."""
+
+
+def search_url(host: str, country: str, page: int) -> str:
+    return (f"https://{host}/api/v2/search?countries_tags_en={country}"
+            "&fields=code,product_name,product_name_en,brands,quantity,countries_tags,image_front_url"
+            f"&page_size={PAGE_SIZE}&page={page}")
+
+
+# ---------- one product ----------
+def image_url_of(raw) -> str | None:
+    value = raw.get("image_front_url") if isinstance(raw, dict) else None
+    if not isinstance(value, str) or len(value) > 400:
+        return None
+    m = _IMAGE_RE.fullmatch(value)
+    return value if m and m.group(1) in IMAGE_HOSTS else None
+
+
+def _optional_text(value, limit: int) -> str | None:
+    text = clean_text(value, limit)
+    return text if text and not text_problems(text) else None
+
+
+def to_record(raw, source: str, excluded: set[str]) -> tuple[dict | None, str | None]:
+    """A stored record (without image) or None and the reason it was dropped."""
+    if not isinstance(raw, dict):
+        return None, "not a product object"
+    code = raw.get("code")
+    if not (isinstance(code, str) and _CODE_RE.fullmatch(code)) or barcode_problems(code):
+        return None, "bad barcode"
+    if gtin14(code) in excluded:
+        return None, "excluded"
+    name = clean_text(raw.get("product_name_en"), 100)
+    if name is None:
+        name = clean_text(raw.get("product_name"), 100)
+    if (name is None or len(name) < 2 or text_problems(name)
+            or all(c.isdigit() or c == " " for c in name) or parse_size(name) is not None):
+        return None, "no usable name"
+    tags = raw.get("countries_tags")
+    tags = tags if isinstance(tags, list) else []
+    sold_in = [c for c, tag in (("GH", "en:ghana"), ("NG", "en:nigeria")) if tag in tags]
+    if not sold_in:
+        return None, "not tagged Nigeria or Ghana"
+    rec: dict = {"gtin14": gtin14(code), "code": code, "name": name}
+    brands = raw.get("brands")
+    brand = _optional_text(brands.split(",")[0], 60) if isinstance(brands, str) else None
+    if brand:
+        rec["brand"] = brand
+    quantity = _optional_text(raw.get("quantity"), 40)
+    if quantity:
+        rec["quantity"] = quantity
+        size = parse_size(quantity)
+        if size:
+            rec["size"] = size
+    rec["sold_in"] = sold_in
+    rec["source"] = source
+    return rec, None
+
+
+# ---------- network ----------
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler)
+
+
+def _open(request: urllib.request.Request, timeout: float):
+    return _OPENER.open(request, timeout=timeout)
+
+
+def _get(url: str, limit: int) -> bytes:
+    try:
+        parts = urlsplit(url)
+        allowed = set(HOSTS.values()) | IMAGE_HOSTS
+        if (parts.scheme != "https" or parts.hostname not in allowed or parts.port is not None
+                or parts.username is not None or parts.password is not None):
+            raise ImportFailed(f"refusing to fetch {url[:100]!r}: only https on the Open *Facts hosts")
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        with _open(request, TIMEOUT_SECONDS) as response:
+            data = response.read(limit + 1)
+    except ImportFailed:
+        raise
+    except (OSError, ValueError, urllib.error.URLError) as exc:  # HTTPError is a URLError
+        raise ImportFailed(f"could not fetch {url[:100]!r}: {type(exc).__name__}: {exc}") from exc
+    if len(data) > limit:
+        raise ImportFailed(f"{url[:100]!r}: answer is larger than {limit} bytes")
+    return data
+
+
+def fetch_bytes(url: str, limit: int) -> bytes:
+    return _get(url, limit)
+
+
+def fetch_json(url: str) -> dict:
+    data = _get(url, MAX_ANSWER_BYTES)
+    try:
+        answer = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ImportFailed(f"{url[:100]!r}: answer is not JSON") from exc
+    if not isinstance(answer, dict):
+        raise ImportFailed(f"{url[:100]!r}: answer is not a JSON object")
+    return answer
+
+
+# ---------- one source ----------
+def collect(source: str, excluded: set[str], fetch=fetch_json, sleep=time.sleep):
+    """(records by gtin14, image URL by gtin14, counts). The counts hold a reason per drop
+    and SEEN for every product looked at."""
+    host = HOSTS[source]
+    records: dict[str, dict] = {}
+    images: dict[str, str] = {}
+    counts: collections.Counter = collections.Counter()
+    first = True
+    for country_name, country_code in COUNTRIES.items():
+        for page in range(1, MAX_PAGES + 1):
+            if not first:
+                sleep(SEARCH_GAP_SECONDS)
+            first = False
+            answer = fetch(search_url(host, country_name, page))
+            products = answer.get("products") if isinstance(answer, dict) else None
+            if not isinstance(products, list):
+                raise ImportFailed(f"{host}: answer has no list of products (page {page})")
+            for raw in products:
+                counts[SEEN] += 1
+                rec, reason = to_record(raw, source, excluded)
+                if rec is None:
+                    counts[reason] += 1
+                    continue
+                key = rec["gtin14"]
+                if key in records:
+                    records[key]["sold_in"] = sorted(set(records[key]["sold_in"]) | set(rec["sold_in"]))
+                    continue
+                records[key] = rec
+                url = image_url_of(raw)
+                if url:
+                    images[key] = url
+            if len(products) < PAGE_SIZE:
+                break
+    return records, images, counts
+
+
+# ---------- the run ----------
+def _stage_source(stage: Path, key: str, records: dict, image_urls: dict, images: bool,
+                  fetch_image, sleep, tally: dict) -> int:
+    """Write stage/<key>/. Returns the number of records written."""
+    folder = stage / key
+    folder.mkdir()
+    fetched_any = False
+    for gtin in sorted(records):
+        rec = records[gtin]
+        url = image_urls.get(gtin)
+        if images and url:
+            if fetched_any:
+                sleep(IMAGE_GAP_SECONDS)
+            fetched_any = True
+            if _save_image(folder / "images", f"{gtin}.jpg", url, fetch_image):
+                rec["image"] = f"{gtin}.jpg"
+                tally["images"] += 1
+            else:
+                tally["image_failures"] += 1
+    with open(folder / "products.jsonl", "w", encoding="utf-8", newline="\n") as f:
+        for gtin in sorted(records):
+            f.write(json.dumps(records[gtin], ensure_ascii=False) + "\n")
+    return len(records)
+
+
+def _save_image(folder: Path, name: str, url: str, fetch_image) -> bool:
+    try:
+        data = fetch_image(url, MAX_IMAGE_BYTES)
+    except Exception:  # noqa: BLE001 - a missing photo never fails the run
+        return False
+    if not isinstance(data, bytes):
+        return False
+    folder.mkdir(exist_ok=True)
+    path = folder / name
+    path.write_bytes(data)
+    if _check_image(path, EXTERNAL_MIN_IMAGE_SIDE, ("jpeg",)):
+        path.unlink()
+        return False
+    return True
+
+
+def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_bytes,
+        sleep=time.sleep, today: str | None = None) -> dict:
+    root = Path(root)
+    base = root / EXTERNAL_DIR
+    sources_path = base / "sources.yaml"
+    today = today or datetime.date.today().isoformat()
+    sources = load_sources(root)
+    missing = [k for k in HOSTS if k not in sources]
+    if missing:
+        raise ImportFailed(f"external/sources.yaml has no entry for: {', '.join(missing)}")
+    excluded = load_excluded(root)
+
+    # 1. Fetch everything. Any failure here leaves external/ untouched.
+    collected: dict[str, tuple[dict, dict]] = {}
+    seen = 0
+    dropped: collections.Counter = collections.Counter()
+    claimed: set[str] = set()
+    for n, key in enumerate(HOSTS):
+        if n:
+            sleep(SEARCH_GAP_SECONDS)
+        records, image_urls, counts = collect(key, excluded, fetch, sleep)
+        seen += counts.pop(SEEN, 0)
+        dropped.update(counts)
+        for gtin in [g for g in records if g in claimed]:
+            del records[gtin]
+            image_urls.pop(gtin, None)
+            dropped["already in an earlier source"] += 1
+        claimed.update(records)
+        collected[key] = (records, image_urls)
+
+    # 2. Stage the new folders and sources.yaml beside the old ones.
+    tally = {"images": 0, "image_failures": 0}
+    per_source: dict[str, int] = {}
+    stage = Path(tempfile.mkdtemp(prefix=".import-", dir=base))
+    try:
+        for key, (records, image_urls) in collected.items():
+            per_source[key] = _stage_source(stage, key, records, image_urls, images,
+                                            fetch_image, sleep, tally)
+        entries = yaml.safe_load(sources_path.read_text(encoding="utf-8"))
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("key") in per_source:
+                entry["fetched"] = today
+                entry["records"] = per_source[entry["key"]]
+        new_sources = stage / "sources.yaml"
+        new_sources.write_text(
+            yaml.safe_dump(entries, sort_keys=False, allow_unicode=True, width=1000), encoding="utf-8")
+
+        # 3. Swap. Renames only; undo them if one fails.
+        _swap(base, stage, list(per_source))
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+    return {"seen": seen, "kept": sum(per_source.values()), "dropped": dict(dropped),
+            "images": tally["images"], "image_failures": tally["image_failures"],
+            "per_source": per_source}
+
+
+def _swap(base: Path, stage: Path, keys: list[str]) -> None:
+    old = stage / "old"
+    old.mkdir()
+    done: list[tuple[str, bool]] = []
+    try:
+        for key in keys + ["sources.yaml"]:
+            live = base / key
+            had = os.path.lexists(live)
+            if had:
+                os.rename(live, old / key)
+            done.append((key, had))
+            os.rename(stage / key, live)
+    except BaseException:
+        for key, had in reversed(done):
+            live = base / key
+            if os.path.lexists(live):
+                if live.is_dir() and not live.is_symlink():
+                    shutil.rmtree(live)
+                else:
+                    live.unlink()
+            if had:
+                os.rename(old / key, live)
+        raise
+
+
+def main(argv: list[str]) -> int:
+    args = [a for a in argv if not a.startswith("--")]
+    unknown = [a for a in argv if a.startswith("--") and a != "--no-images"]
+    if unknown or len(args) > 1:
+        print("usage: python tools/import_off.py [repo_root] [--no-images]", file=sys.stderr)
+        return 2
+    root = Path(args[0]) if args else ROOT
+    try:
+        result = run(root, images="--no-images" not in argv)
+    except ImportFailed as exc:
+        print(f"Import failed, nothing was changed: {exc}", file=sys.stderr)
+        return 1
+    print(f"seen {result['seen']}, kept {result['kept']}, "
+          f"photos {result['images']} (failed {result['image_failures']})")
+    for key, n in result["per_source"].items():
+        print(f"  {key}: {n}")
+    for reason, n in sorted(result["dropped"].items()):
+        print(f"  dropped {n}: {reason}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
