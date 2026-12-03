@@ -71,9 +71,10 @@ License, so show the `attribution` text that comes with each one.
 
 ## Imported records
 
-Next to the 54 catalogue products, ShelfLib publishes records imported from Open Food Facts,
-Open Beauty Facts and Open Products Facts: barcodes, names, brands, sizes and front photos of
-products tagged Nigeria or Ghana. They are in `api/v1/external/` and `images/external/`.
+Next to the catalogue, ShelfLib publishes records that a maintainer imports from Open Food
+Facts, Open Beauty Facts and Open Products Facts: barcodes, names, brands, sizes and front
+photos where available, for products tagged Nigeria or Ghana. They are in `api/v1/external/`
+and `images/external/`. The set is empty until an import has been run and merged.
 
 - **They are unchecked suggestions.** Nobody at ShelfLib has compared them with a pack. Each
   has `"checked": false`. Names can be wrong or in another language. Show the shopkeeper the

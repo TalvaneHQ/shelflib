@@ -1,7 +1,8 @@
 # Data licence
 
 Everything in `data/`, and everything built from it (the JSON API files other than the
-imported ones below, the processed images and the data bundled in the packages), is dedicated to the public domain under
+imported ones below, the processed images and the data bundled in the packages), is dedicated
+to the public domain under
 [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/).
 
 That means any app, commercial or not, can copy, change and show ShelfLib product names,
@@ -17,8 +18,9 @@ By opening a pull request or an issue you confirm that:
    and you have linked its source in `source_url`.
 4. You dedicate your contribution to the public domain under CC0 1.0.
 
-Not accepted into `data/`, even if "free to use" elsewhere: data or photos copied from Open Food Facts
-(its ODbL and CC BY-SA licences would follow them in), shop or brand websites, Google Images,
+Not accepted into `data/`, even if "free to use" elsewhere: data or photos copied from Open
+Food Facts (its ODbL and CC BY-SA licences would follow them in), shop or brand websites,
+Google Images,
 Unsplash, Pexels, Pixabay or Instagram, and AI-generated pack images.
 
 ## Imported records are not CC0

@@ -71,8 +71,8 @@ security model and site structure.
 - `external/`: imported records, one folder per source, with `sources.yaml` (the credits),
   `exclude.yaml` and `LICENSE.md`. Not CC0.
 - `tools/external.py`: checks `external/` and publishes it under `api/v1/external/`.
-- `tools/import_off.py`: run by hand, fetches the imported records. The only code that uses
-  the network.
+- `tools/import_off.py`: run by hand by a maintainer. The only tool that fetches imported
+  data. The build and the tests never use the network.
 - `tools/photo_from_issue.py`, `tools/barcode_from_issue.py`: turn an accepted issue
   (a maintainer adds a label) into a commit.
 - `packages/python`, `packages/js`: zero-dependency packages with `search`, `get`,

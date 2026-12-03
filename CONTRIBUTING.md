@@ -87,7 +87,8 @@ The records in `external/` come from Open Food Facts, Open Beauty Facts and Open
 Facts. Nobody edits them by hand.
 
 **Re-import.** Run `python tools/import_off.py` by hand. Add `--no-images` to skip photos. It
-is the only code in the repository that uses the network, and CI never runs it. It waits
+is the only tool that fetches imported data. CI never runs it, and the build and the tests
+never use the network. It waits
 between requests and retries when a source is briefly unavailable. It replaces each source's
 records and photos in full, or changes nothing if a fetch fails. It prints how many records it
 saw, kept and dropped, and why. Then run `python tools/validate.py`, and review and commit

@@ -16,8 +16,8 @@ this repo (Security tab). We aim to reply within 3 working days.
 - **The packages are inert by default.** `shelflib` on PyPI and npm has zero runtime
   dependencies and no install scripts, and never evaluates data as code. `search`, `get` and
   `lookup` make no network calls.
-- **The one network feature is opt-in and fenced.** `lookup_online()` / `lookupOnline()` runs
-  only when an app calls it. Before any request the barcode must be digits with a correct
+- **The packages' one network feature is opt-in and fenced.** `lookup_online()` /
+  `lookupOnline()` runs only when an app calls it. Before any request the barcode must be digits with a correct
   check digit, so nothing a user types can change the URL. Only three fixed HTTPS hosts (Open
   Food Facts, Open Beauty Facts, Open Products Facts) are contacted; redirects are refused;
   answers over 1 MB are dropped; only four fields are kept; text is stripped of control and
@@ -69,19 +69,22 @@ Products Facts. That data is untrusted.
 
 The importer (`tools/import_off.py`) is fenced:
 
-- It runs by hand, never in CI or the build. Everything else in the repository works offline.
+- A maintainer runs it by hand. CI never runs it, and the build and the tests never use the
+  network. It is the only tool that fetches imported data.
 - It contacts only three fixed HTTPS hosts (`world.openfoodfacts.org`,
   `world.openbeautyfacts.org`, `world.openproductsfacts.org`) and those projects' own image
   hosts. It ignores proxy settings in the environment.
 - Redirects are refused.
-- Answers over 5 MB and photos over 2 MB are dropped.
+- A search answer over 5 MB fails the whole run and leaves `external/` untouched. A photo over
+  2 MB is skipped and its record is kept.
 - Only JSON answers are read, and only a few named fields are kept.
 - A failed fetch changes nothing: each source's folder is replaced in full or not at all.
 
 Imported records then pass the same checks as contributions, in `tools/validate.py`:
 
 - Names, brands and quantities pass the text checks above. Barcodes pass the barcode checks.
-- Only the expected files may exist in `external/`: no symlinks, no hidden files. Each line is a JSON object with only known fields and length limits.
+- Only the expected files may exist in `external/`: no symlinks, no hidden files. Each line is
+  a JSON object with only known fields and length limits.
 - A barcode on `external/exclude.yaml` is refused.
 - Every photo must be a real JPEG that decodes fully, within the size and pixel limits. During
   the build it is **re-drawn from its pixels into a new WebP file**, like every other image.
