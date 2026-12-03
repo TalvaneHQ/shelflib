@@ -12,7 +12,9 @@ from pathlib import Path
 
 import yaml
 
-from common import SLUG_RE, gtin14, load_yaml, text_problems
+from common import (
+    GTIN_LENGTHS, SLUG_RE, barcode_forms, gtin14, load_yaml, normalise_for_search, text_problems,
+)
 from validate import _check_image, _check_url, barcode_problems
 
 EXTERNAL_DIR = "external"
@@ -311,3 +313,76 @@ def validate_external(root: Path, catalogue_gtins) -> tuple[list[str], list[str]
             errors.append(f"{EXTERNAL_DIR}/sources.yaml: {key}: records is {count} but {rel} has {lines} lines")
     records.sort(key=lambda r: r["gtin14"])
     return errors, warnings, records
+
+
+NOTE = "Records under external/ are imported from other projects and keep their own licences. See sources.json."
+
+
+def _published(rec: dict, src: dict, base: str, urls: dict | None) -> dict:
+    """One record as the API shows it. Key order is part of the format."""
+    source_url = src["record_url"].replace("{code}", rec["code"])
+    out = {"barcode": {"code": rec["code"], "type": GTIN_LENGTHS[len(rec["code"])], "gtin14": rec["gtin14"]},
+           "name": rec["name"]}
+    for key in ("brand", "quantity", "size", "sold_in"):
+        if key in rec:
+            out[key] = rec[key]
+    out.update({
+        "checked": False,
+        "source": src["name"],
+        "source_key": src["key"],
+        "source_url": source_url,
+        "license": src["license"],
+        "attribution": f"Product data from {src['name']} ({source_url}), "
+                       f"available under the {src['license_name']}.",
+    })
+    if urls:
+        out["image"] = {"urls": urls, "license": src["image_license"],
+                        "credit": f"{src['name']} contributors", "changes": "Resized and re-encoded."}
+    return out
+
+
+def publish_external(root: Path, dist: Path, api: Path, base: str, sizes: dict[str, int],
+                     records: list[dict], sources: dict[str, dict],
+                     catalogue_gtins: set[str]) -> dict[str, int]:
+    """Write api/v1/external/, its photos and sources.json. Returns the published count per source.
+
+    A record whose barcode is in the CC0 catalogue is left out: the catalogue always wins.
+    """
+    from build import _process_image, _write_json, size_label  # build imports this module
+
+    wanted = {k: sizes[k] for k in ("thumb", "medium")}
+    counts = {key: 0 for key in sources}
+    products: list[dict] = []
+    index: list[dict] = []
+    for rec in sorted(records, key=lambda r: r["gtin14"]):
+        if rec["gtin14"] in catalogue_gtins:
+            continue
+        src = sources[rec["source"]]
+        urls = None
+        if "image" in rec:
+            stem = rec["gtin14"]
+            files = _process_image(root / EXTERNAL_DIR / rec["source"] / "images" / rec["image"],
+                                   dist / "images" / "external", stem, wanted)
+            urls = {s: f"{base}/images/external/{f}" for s, f in files.items()}
+        out = _published(rec, src, base, urls)
+        products.append(out)
+        counts[rec["source"]] += 1
+        for form in barcode_forms(rec["code"]):
+            _write_json(api / "external" / "barcodes" / f"{form}.json", out)
+        names = {normalise_for_search(rec["name"])}
+        brand = rec.get("brand")
+        if brand and normalise_for_search(brand) not in normalise_for_search(rec["name"]):
+            names.add(normalise_for_search(f"{brand} {rec['name']}"))
+        index.append({
+            "gtin14": rec["gtin14"], "name": rec["name"], "brand": brand,
+            "size": size_label(rec.get("size")) or rec.get("quantity") or None,
+            "sold_in": rec["sold_in"], "source": rec["source"],
+            "search": sorted(names), "thumb": urls["thumb"] if urls else None,
+        })
+    _write_json(api / "external" / "products.json", products)
+    _write_json(api / "external" / "search-index.json", index)
+    _write_json(api / "sources.json", [
+        {**{k: v for k, v in s.items() if k != "record_url"}, "records": counts[key]}
+        for key, s in sources.items()
+    ])
+    return counts

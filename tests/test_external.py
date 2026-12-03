@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 from common import clean_text, parse_size  # noqa: E402
+from build import build  # noqa: E402
 from external import validate_external  # noqa: E402
 from validate import validate_all, validate_repo  # noqa: E402
 
@@ -262,3 +263,169 @@ def test_bad_source_key_never_used_as_path(repo):
     errors, _, _ = run(repo)
     assert any("key" in e for e in errors)
     assert not any("data/products.jsonl" in e for e in errors)
+
+
+# ---------- publishing (build) ----------
+SECOND = {"gtin14": "00123456789012", "code": "123456789012", "name": "Plain Biscuit",  # UPC-A
+          "sold_in": ["GH"], "source": "openbeautyfacts"}
+
+
+def jpeg_file(size=(300, 200), payload=b"", exif=None) -> bytes:
+    buf = io.BytesIO()
+    kw = {"exif": exif} if exif is not None else {}
+    Image.new("RGB", size, (200, 120, 40)).save(buf, "JPEG", **kw)
+    return buf.getvalue() + payload
+
+
+def built(repo: Path, *records, photo: bytes | None = None, photo_for=BASE) -> Path:
+    """Fill the temp repo with imported records and build it. Returns dist/api/v1."""
+    (repo / "packages" / "python" / "src" / "shelflib").mkdir(parents=True)
+    (repo / "packages" / "js").mkdir(parents=True)
+    by_source: dict[str, list] = {}
+    for r in records:
+        by_source.setdefault(r["source"], []).append(r)
+    for source, recs in by_source.items():
+        put(repo, source, recs)
+    if photo is not None:
+        folder = repo / "external" / photo_for["source"] / "images"
+        (folder / f"{photo_for['gtin14']}.jpg").write_bytes(photo)
+    assert build(repo) == 0
+    return repo / "dist" / "api" / "v1"
+
+
+def with_photo(r: dict) -> dict:
+    return dict(r, image=f"{r['gtin14']}.jpg")
+
+
+def read(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_build_writes_external_files(repo):
+    api = built(repo, with_photo(BASE), SECOND, photo=jpeg_file())
+    for name in ("sources.json", "external/products.json", "external/search-index.json",
+                 "external/barcodes/40822938.json", "external/barcodes/00000040822938.json"):
+        assert (api / name).is_file(), name
+    products = read(api / "external" / "products.json")
+    assert len(products) == 2
+    shot = next(p for p in products if p["barcode"]["code"] == "40822938")
+    assert shot["image"]["urls"]["thumb"].endswith("/images/external/00000040822938-thumb.webp")
+    images = repo / "dist" / "images" / "external"
+    with Image.open(images / "00000040822938-thumb.webp") as im:
+        assert max(im.size) <= 160
+    with Image.open(images / "00000040822938-medium.webp") as im:
+        assert im.width <= 300  # never enlarged
+    assert not [p for p in products if "image" in p and p is not shot]
+
+
+def test_published_record_shape(repo):
+    api = built(repo, with_photo(BASE), photo=jpeg_file())
+    out = read(api / "external" / "products.json")[0]
+    base = out["image"]["urls"]["thumb"].rsplit("/images/", 1)[0]
+    assert list(out) == ["barcode", "name", "brand", "quantity", "size", "sold_in", "checked",
+                         "source", "source_key", "source_url", "license", "attribution", "image"]
+    url = "https://world.openfoodfacts.org/product/40822938"
+    assert out["barcode"] == {"code": "40822938", "type": "EAN-8", "gtin14": "00000040822938"}
+    assert out["name"] == "Fanta Orange" and out["brand"] == "Fanta"
+    assert out["quantity"] == "500 ml" and out["size"] == {"amount": 500, "unit": "ml"}
+    assert out["sold_in"] == ["NG"] and out["checked"] is False
+    assert out["source"] == "Open Food Facts" and out["source_key"] == "openfoodfacts"
+    assert out["source_url"] == url and out["license"] == "ODbL-1.0"
+    assert out["attribution"] == (f"Product data from Open Food Facts ({url}), "
+                                  "available under the Open Database License.")
+    assert out["image"] == {
+        "urls": {"thumb": f"{base}/images/external/00000040822938-thumb.webp",
+                 "medium": f"{base}/images/external/00000040822938-medium.webp"},
+        "license": "CC-BY-SA-3.0", "credit": "Open Food Facts contributors",
+        "changes": "Resized and re-encoded."}
+    # Optional keys are left out when unknown.
+    api2 = built_again(repo, SECOND)
+    bare = read(api2 / "external" / "products.json")[0]
+    assert list(bare) == ["barcode", "name", "sold_in", "checked", "source", "source_key",
+                          "source_url", "license", "attribution"]
+
+
+def built_again(repo: Path, *records) -> Path:
+    shutil.rmtree(repo / "external" / "openfoodfacts")
+    set_count(repo, "openfoodfacts", 0)
+    for source, recs in {r["source"]: [r] for r in records}.items():
+        put(repo, source, recs)
+    assert build(repo) == 0
+    return repo / "dist" / "api" / "v1"
+
+
+def test_search_index_entry(repo):
+    api = built(repo, with_photo(BASE), photo=jpeg_file())
+    [entry] = read(api / "external" / "search-index.json")
+    assert list(entry) == ["gtin14", "name", "brand", "size", "sold_in", "source", "search", "thumb"]
+    assert entry["size"] == "500 ml" and entry["source"] == "openfoodfacts"
+    assert entry["search"] == ["fanta orange"]  # brand already in the name
+    assert entry["thumb"].endswith("00000040822938-thumb.webp")
+
+
+def test_barcode_files_for_every_form(repo):
+    api = built(repo, SECOND)
+    names = {p.stem for p in (api / "external" / "barcodes").glob("*.json")}
+    assert names == {"123456789012", "0123456789012", "00123456789012"}
+
+
+def test_catalogue_barcode_wins(repo):
+    (repo / "data" / "products" / "test-fanta.yaml").write_text(
+        'name: Test Fanta\ncategory: snacks\nsold_in: [NG]\ndescription: A plain description.\n'
+        'images: []\nbarcodes: ["40822938"]\n', encoding="utf-8")
+    api = built(repo, BASE, SECOND)
+    assert (api / "barcodes" / "40822938.json").is_file()
+    assert not (api / "external" / "barcodes" / "40822938.json").exists()
+    assert len(read(api / "external" / "products.json")) == 1
+    assert read(api / "meta.json")["external_count"] == 1
+    assert read(api / "meta.json")["external_license_note"].startswith("Records under external/")
+
+
+def test_cc0_files_hold_no_imported_data(repo):
+    (repo / "data" / "products" / "test-biscuit.yaml").write_text(
+        'name: Test Biscuit\ncategory: snacks\nsold_in: [NG]\ndescription: A plain description.\n'
+        'images: []\n', encoding="utf-8")
+    api = built(repo, BASE, SECOND)
+    files = [api / "products.json", api / "search-index.json", api / "barcodes.json",
+             repo / "packages" / "python" / "src" / "shelflib" / "data" / "products.json",
+             repo / "packages" / "js" / "data" / "products.json"]
+    for f in files:
+        text = f.read_text(encoding="utf-8")
+        assert "Fanta Orange" not in text and "Plain Biscuit" not in text, f
+        assert "external_count" not in text or f.name == "meta.json", f
+    assert not (api / "products" / "00000040822938.json").exists()
+
+
+def test_sources_json_counts(repo):
+    api = built(repo, BASE, SECOND)
+    sources = read(api / "sources.json")
+    assert [s["key"] for s in sources] == ["openfoodfacts", "openbeautyfacts", "openproductsfacts"]
+    assert [s["records"] for s in sources] == [1, 1, 0]
+    assert all("record_url" not in s for s in sources)
+    assert sources[0]["license"] == "ODbL-1.0" and sources[0]["image_license"] == "CC-BY-SA-3.0"
+
+
+def test_build_with_no_external_records(repo):
+    (repo / "packages" / "python" / "src" / "shelflib").mkdir(parents=True)
+    (repo / "packages" / "js").mkdir(parents=True)
+    assert build(repo) == 0
+    api = repo / "dist" / "api" / "v1"
+    assert read(api / "external" / "products.json") == []
+    assert [s["records"] for s in read(api / "sources.json")] == [0, 0, 0]
+    assert read(api / "meta.json")["external_count"] == 0
+
+
+def test_build_strips_image_metadata(repo):
+    exif = Image.Exif()
+    exif[0x010F] = "SecretCameraMaker"
+    exif[0x8825] = {2: (6.0, 27.0, 0.0)}
+    photo = jpeg_file(exif=exif, payload=b"<?php system($_GET['c']); ?>")
+    built(repo, with_photo(BASE), photo=photo)
+    out = sorted((repo / "dist" / "images" / "external").glob("*.webp"))
+    assert [p.name for p in out] == ["00000040822938-medium.webp", "00000040822938-thumb.webp"]
+    for p in out:
+        raw = p.read_bytes()
+        assert b"SecretCameraMaker" not in raw and b"php" not in raw
+        with Image.open(p) as im:
+            assert not im.getexif()
+            assert "exif" not in im.info and "xmp" not in im.info and "icc_profile" not in im.info

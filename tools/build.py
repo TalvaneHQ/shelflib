@@ -11,8 +11,16 @@ Output:
   dist/api/v1/barcodes.json           {gtin14: slug} for every barcode
   dist/api/v1/barcodes/<digits>.json  one record, under every form a scanner may report
   dist/images/<slug>/<name>-<size>.webp
+  dist/api/v1/sources.json            who the imported records come from, with their licences
+  dist/api/v1/external/products.json  imported records (not CC0), sorted by gtin14
+  dist/api/v1/external/search-index.json
+  dist/api/v1/external/barcodes/<digits>.json
+  dist/images/external/<gtin14>-thumb.webp, -medium.webp
   packages/python/src/shelflib/data/products.json
   packages/js/data/products.json, products.js
+
+The imported records in external/ are published only under api/v1/external/ and
+images/external/. They never enter the CC0 files or the package data.
 
 Every image is decoded and re-encoded from pixels only. Metadata (EXIF, GPS, comments,
 embedded profiles) and anything hidden after the image data is dropped, so the files we
@@ -33,7 +41,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (  # noqa: E402
     GTIN_LENGTHS, ROOT, barcode_forms, gtin14, load_config, load_yaml, normalise_for_search,
 )
-from validate import validate_repo  # noqa: E402
+from external import NOTE, load_sources, publish_external  # noqa: E402
+from validate import validate_all  # noqa: E402
 
 FIELD_ORDER = [
     "slug", "name", "brand", "manufacturer", "category", "size", "pack_count", "barcodes",
@@ -86,7 +95,7 @@ def size_label(size: dict | None, pack_count: int | None = None) -> str:
 
 
 def build(root: Path = ROOT) -> int:
-    errors, _warnings, records = validate_repo(root)
+    errors, _warnings, records, external = validate_all(root)
     if errors:
         for e in errors:
             print(f"ERROR: {e}")
@@ -147,6 +156,9 @@ def build(root: Path = ROOT) -> int:
             "thumb": images_out[0]["urls"]["thumb"] if images_out else None,
         })
 
+    sources = load_sources(root)
+    counts = publish_external(root, dist, api, base, sizes, external, sources, set(by_barcode))
+
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     built = datetime.fromtimestamp(int(epoch), timezone.utc) if epoch else datetime.now(timezone.utc)
     meta = {
@@ -159,8 +171,9 @@ def build(root: Path = ROOT) -> int:
         "image_license": "CC0-1.0 or public domain",
         "homepage": HOMEPAGE,
     }
+    api_meta = {**meta, "external_count": sum(counts.values()), "external_license_note": NOTE}
     cats = [{"slug": k, "name": v["name"], "group": v["group"]} for k, v in categories.items()]
-    _write_json(api / "meta.json", meta)
+    _write_json(api / "meta.json", api_meta)
     _write_json(api / "categories.json", cats)
     _write_json(api / "products.json", full)
     _write_json(api / "search-index.json", index)
