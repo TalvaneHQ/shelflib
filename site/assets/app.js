@@ -463,7 +463,7 @@
           fact("What was taken", s.what),
           fact("Fetched", when),
           fact("Checked", "Not checked by ShelfLib")),
-        h("p", { class: "source__links" }, httpsLink(s.url, "Visit " + s.name), httpsLink(s.license_url, "Read the licence")));
+        h("p", { class: "source__links" }, httpsLink(s.url, "Visit " + s.name), httpsLink(s.license_url, "Read the licence"), httpsLink(s.image_license_url, "Read the photo licence")));
     }));
 
     view.append(h("div", { class: "page page--doc credits" },
@@ -505,7 +505,8 @@
         fact("Sold in", whereText(r))),
       src ? h("figure", { class: "imported__photo" },
         h("img", { src, alt: r.name, loading: "lazy", decoding: "async" }),
-        h("figcaption", { text: `Photo: ${r.image.credit}. ${r.image.license}. Resized.` })) : null,
+        h("figcaption", null, `Photo: ${r.image.credit}. `,
+          httpsLink(r.image.license_url, r.image.license) || r.image.license, ". Resized.")) : null,
       h("h2", { text: "Where it comes from" }),
       h("p", { text: r.attribution }),
       h("p", null, `Licence: ${r.license}. This is not ShelfLib's CC0 data. `, h("a", { href: "#/credits", text: "Credits" }), " explains the terms."),
