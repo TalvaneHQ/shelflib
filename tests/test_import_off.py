@@ -1,6 +1,7 @@
 """The importer. No test opens a socket: fetch, fetch_image and sleep are always fakes."""
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import shutil
@@ -18,7 +19,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import import_off  # noqa: E402
 from extfixture import clean_external  # noqa: E402
 from external import validate_external  # noqa: E402
-from import_off import ImportFailed, collect, image_url_of, run, to_record  # noqa: E402
+from import_off import ImportFailed, collect, collect_from_export, image_url_of, run, to_record  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "off"
 GOOD = {"code": "40822938", "product_name": "Fanta 0,5", "brands": "Fanta, Coca-Cola", "quantity": "500 ml",
@@ -618,10 +619,6 @@ def test_plain_503_still_retried(monkeypatch):
 
 
 # ---------- bulk export files ----------
-import gzip  # noqa: E402
-
-from import_off import collect_from_export  # noqa: E402
-
 BEAUTY_HOST = "world.openbeautyfacts.org"
 HEADER = ["url", "image_url", "countries_tags", "quantity", "code", "brands", "product_name", "extra"]
 
@@ -670,10 +667,10 @@ def test_export_hostile_rows(repo, tmp_path):
     rows = [export_row("40822938", "<b>Milo</b> {{7*7}} Drink"), export_row("5449000000996", "=SUM(A1)"),
             export_row("4006381333931", "a" * 50_000), export_row("4082293X", "Bad code"),
             export_row("", "No code"), export_row("7622210449283", 'The "Big" one'),
-            "short\tline", export_row("4000539000003", "x" * 1_000_001), "", "\t\t"]
+            "short\ten:ghana", export_row("4000539000003", "x" * 1_000_001), "", "\t\t"]
     path = write_export(tmp_path / "e.csv.gz", rows)
     records, _, counts = collect_from_export("openfoodfacts", path, set())
-    assert counts["malformed row"] >= 3 and counts["bad barcode"] == 2
+    assert counts["malformed row"] == 2 and counts["bad barcode"] == 2
     assert records["07622210449283"]["name"] == 'The "Big" one'
     assert records["04006381333931"]["name"] == "a" * 100
     result = run(repo, fetch=make_fetch({}), fetch_image=no_image, sleep=no_sleep, today="2026-12-03",
@@ -739,7 +736,7 @@ def test_missing_column_message(tmp_path):
         collect_from_export("openfoodfacts", path, set())
 
 
-def test_cli_export_usage_errors(repo, tmp_path, capsys):
+def test_cli_export_usage_errors(repo, tmp_path):
     good = write_export(tmp_path / "e.csv", [export_row()])
     before = snapshot(repo)
     for argv in (["--export", f"nosuch={good}"], ["--export", f"openfoodfacts={good}", "--export",
@@ -762,3 +759,52 @@ def test_cli_reports_how_each_source_was_read(repo, tmp_path, monkeypatch, capsy
     assert "openfoodfacts: reading from export file food.csv" in out and str(tmp_path) not in out
     assert "openbeautyfacts: reading from search API" in out
     assert seen == {"images": False, "exports": {"openfoodfacts": good}}
+
+
+def test_export_short_rows_counted_only_when_tagged(tmp_path):
+    path = write_export(tmp_path / "e.csv", ["short\tline", "a\ten:ghana", "\t\t", export_row()])
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert list(records) == ["00000040822938"] and counts["malformed row"] == 1 and counts["seen"] == 1
+
+
+def test_export_line_length_boundary(tmp_path):
+    ok = export_row("4000539000003", "Fine")
+    ok += "\t" + "y" * (1_000_000 - len(ok) - 1)
+    assert len(ok) == 1_000_000
+    path = write_export(tmp_path / "e.csv", [ok, ok + "y", export_row()])
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert sorted(records) == ["00000040822938", "04000539000003"] and counts["malformed row"] == 1
+
+
+def test_export_long_code_not_remembered_but_dropped(tmp_path):
+    path = write_export(tmp_path / "e.csv", [export_row("1" * 30, "Long code"), export_row()])
+    records, _, counts = collect_from_export("openfoodfacts", path, set())
+    assert list(records) == ["00000040822938"] and counts["bad barcode"] == 1
+
+
+def test_export_byte_order_mark(tmp_path):
+    path = tmp_path / "e.csv"
+    path.write_bytes("\ufeff".encode("utf-8") + ("\t".join(HEADER) + "\n" + export_row() + "\n").encode())
+    assert list(collect_from_export("openfoodfacts", path, set())[0]) == ["00000040822938"]
+
+
+def test_run_unknown_export_source_is_value_error(repo, tmp_path):
+    with pytest.raises(ValueError):
+        run(repo, fetch=make_fetch({}), fetch_image=no_image, sleep=no_sleep,
+            exports={"nosuch": tmp_path / "x.csv"})
+
+
+def test_truncated_gzip_and_wrong_file_fail_only_that_source(repo, tmp_path):
+    seed_existing(repo)
+    rows = [export_row(code=f"{i:07d}".ljust(8, "0")[:7] + "0") for i in range(500)]
+    full = gzip.compress(("\t".join(HEADER) + "\n" + "".join(r + "\n" for r in rows)).encode())
+    cut = tmp_path / "cut.csv.gz"
+    cut.write_bytes(full[: len(full) // 2])
+    wrong = write_export(tmp_path / "wrong.csv", [export_row(tags="en:france")])
+    for path, text in ((cut, "cut.csv.gz"), (wrong, "no rows tagged Nigeria or Ghana; is this the right export?")):
+        before = {p: b for p, b in snapshot(repo).items() if "/openfoodfacts/" in p}
+        result = run(repo, fetch=make_fetch({(BEAUTY, "nigeria", 1): [prod("40822938", "Cream")]}),
+                     fetch_image=no_image, sleep=no_sleep, today="2026-12-03", exports={"openfoodfacts": path})
+        assert list(result["failed"]) == ["openfoodfacts"] and text in result["failed"]["openfoodfacts"]
+        assert {p: b for p, b in snapshot(repo).items() if "/openfoodfacts/" in p} == before
+        assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Cream"]

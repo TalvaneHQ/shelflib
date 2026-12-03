@@ -309,7 +309,7 @@ def collect_from_export(source: str, path: Path, excluded: set[str]):
     seen_codes: set[str] = set()
     try:
         opener = gzip.open if path.name.endswith(".gz") else open
-        with opener(path, "rt", encoding="utf-8", errors="replace", newline="\n") as handle:
+        with opener(path, "rt", encoding="utf-8-sig", errors="replace", newline="\n") as handle:
             lines = _export_lines(handle)
             header = next(lines, None)
             if not header or not header.strip():
@@ -322,8 +322,13 @@ def collect_from_export(source: str, path: Path, excluded: set[str]):
                    if name in names}
             need = max(col[c] for c in EXPORT_REQUIRED)
             for line in lines:
-                fields = None if line is None else line.rstrip("\r").split("\t")
-                if fields is None or len(fields) <= need:
+                if line is None:
+                    counts["malformed row"] += 1
+                    continue
+                if not any(tag in line for tag in EXPORT_TAGS):  # most rows: not ours, not even split
+                    continue
+                fields = line.rstrip("\r").split("\t")
+                if len(fields) <= need:
                     counts["malformed row"] += 1
                     continue
                 tags = [t.strip() for t in fields[col["countries_tags"]].split(",")]
@@ -339,7 +344,7 @@ def collect_from_export(source: str, path: Path, excluded: set[str]):
                 if code in seen_codes:
                     counts["duplicate row"] += 1
                     continue
-                if code is not None:
+                if code is not None and len(code) <= 14:  # a longer code is never valid; to_record drops it
                     seen_codes.add(code)
                 rec, reason = to_record(raw, source, excluded)
                 if rec is None:
@@ -353,6 +358,8 @@ def collect_from_export(source: str, path: Path, excluded: set[str]):
                 url = image_url_of(raw)
                 if url:
                     images[key] = url
+        if not counts[SEEN]:
+            raise ImportFailed(f"{path.name}: no rows tagged Nigeria or Ghana; is this the right export?")
     except ImportFailed:
         raise
     except (OSError, EOFError, zlib.error) as exc:  # missing file, not gzip, truncated, bad data
@@ -406,6 +413,9 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
         exports: dict[str, Path] | None = None) -> dict:
     root = Path(root)
     exports = exports or {}
+    unknown = sorted(set(exports) - set(HOSTS))
+    if unknown:
+        raise ValueError(f"unknown source in exports: {', '.join(unknown)}")
     base = root / EXTERNAL_DIR
     sources_path = base / "sources.yaml"
     today = today or datetime.date.today().isoformat()
