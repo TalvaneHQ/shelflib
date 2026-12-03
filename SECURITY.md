@@ -75,10 +75,13 @@ The importer (`tools/import_off.py`) is fenced:
   `world.openbeautyfacts.org`, `world.openproductsfacts.org`) and those projects' own image
   hosts. It ignores proxy settings in the environment.
 - Redirects are refused.
-- A search answer over 5 MB fails the whole run and leaves `external/` untouched. A photo over
+- A search answer over 5 MB fails that source and leaves its folder untouched. A photo over
   2 MB is skipped and its record is kept.
-- Only JSON answers are read, and only a few named fields are kept.
-- A failed fetch changes nothing: each source's folder is replaced in full or not at all.
+- Each answer is parsed as JSON and anything else is rejected. Only a few named fields are kept.
+- A source whose fetch fails keeps its folder as it was. The others are replaced in full. A busy
+  server is retried twice, with 10 and 60 seconds between tries (or the time it asks for, at
+  most 5 minutes). A notice that anonymous requests are limited is not retried. If every
+  source fails, nothing changes.
 
 Imported records then pass the same checks as contributions, in `tools/validate.py`:
 

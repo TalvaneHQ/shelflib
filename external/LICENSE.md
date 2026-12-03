@@ -20,4 +20,4 @@ This folder is not CC0. The rest of ShelfLib's data is CC0; this folder is diffe
 - Kept five fields: name, brand, quantity, size and photo (plus the barcode and where it is sold).
 - Resized and re-encoded the photos.
 
-Files in `sources.yaml` list each source, its licences and when it was last fetched.
+`sources.yaml` lists each source, its licences and when it was last fetched.

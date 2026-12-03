@@ -89,9 +89,13 @@ Facts. Nobody edits them by hand.
 **Re-import.** Run `python tools/import_off.py` by hand. Add `--no-images` to skip photos. It
 is the only tool that fetches imported data. CI never runs it, and the build and the tests
 never use the network. It waits
-between requests and retries when a source is briefly unavailable. It replaces each source's
-records and photos in full, or changes nothing if a fetch fails. It prints how many records it
-saw, kept and dropped, and why. Then run `python tools/validate.py`, and review and commit
+between requests. When a source is briefly unavailable it tries again twice (after 10 and 60
+seconds, or after the time the server asks for, up to 5 minutes). It replaces each source's
+records and photos in full, so `--no-images` also removes the photos already imported. A
+source that still fails keeps its folder as it was, the other sources are still imported, and
+the command exits with an error that names the failed sources and why. If every source fails,
+nothing changes. A barcode stays in one source only, counting the sources that were not
+refreshed. It prints how many records it saw, kept and dropped, and why. Then run `python tools/validate.py`, and review and commit
 the result like any other change.
 
 **Remove a wrong imported record.**
