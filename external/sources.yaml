@@ -11,7 +11,6 @@
   what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
   fetched: null
   records: 0
-
 - key: openbeautyfacts
   name: Open Beauty Facts
   url: https://world.openbeautyfacts.org
@@ -23,9 +22,8 @@
   image_license_url: https://creativecommons.org/licenses/by-sa/3.0/
   attribution: Product data from Open Beauty Facts (https://world.openbeautyfacts.org), available under the Open Database License.
   what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
-  fetched: null
-  records: 0
-
+  fetched: '2026-12-03'
+  records: 81
 - key: openproductsfacts
   name: Open Products Facts
   url: https://world.openproductsfacts.org
@@ -37,5 +35,5 @@
   image_license_url: https://creativecommons.org/licenses/by-sa/3.0/
   attribution: Product data from Open Products Facts (https://world.openproductsfacts.org), available under the Open Database License.
   what: Barcodes, names, brands, sizes and front photos of products tagged Nigeria or Ghana.
-  fetched: null
-  records: 0
+  fetched: '2026-12-03'
+  records: 24

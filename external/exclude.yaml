@@ -1,1 +1,4 @@
-[]
+- barcode: '6958383923284'
+  reason: Name and brand are both the placeholder word Any.
+- barcode: '6151100150226'
+  reason: Listed as a beauty product named Pepsi under another maker's barcode prefix; plainly wrong.
