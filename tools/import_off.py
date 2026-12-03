@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import collections
 import datetime
+import http.client
 import json
 import os
 import re
@@ -54,8 +55,24 @@ _CODE_RE = re.compile(r"[0-9]{8}|[0-9]{12,14}", re.ASCII)
 _IMAGE_RE = re.compile(r"https://([a-z0-9.-]+)/[A-Za-z0-9/._-]+\.(?:jpg|jpeg|png|webp)")
 
 
+RETRY_WAITS = (10.0, 30.0, 60.0, 120.0)  # seconds to wait before each further attempt
+IMAGE_RETRY_WAITS = (5.0,)
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+
 class ImportFailed(Exception):
-    """The run cannot continue. Nothing under external/ has been changed."""
+    """The run cannot continue. Nothing under external/ has been changed.
+
+    retryable is True for failures that may pass by themselves (busy server, dropped connection).
+    """
+
+    def __init__(self, message: str = "", retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class _RollbackFailed(RuntimeError):
+    """The swap failed and could not be undone. The staging folder holds the old data."""
 
 
 def search_url(host: str, country: str, page: int) -> str:
@@ -120,7 +137,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler)
+_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}), _NoRedirect, urllib.request.HTTPSHandler)
 
 
 def _open(request: urllib.request.Request, timeout: float):
@@ -139,8 +157,13 @@ def _get(url: str, limit: int) -> bytes:
             data = response.read(limit + 1)
     except ImportFailed:
         raise
-    except (OSError, ValueError, urllib.error.URLError) as exc:  # HTTPError is a URLError
-        raise ImportFailed(f"could not fetch {url[:100]!r}: {type(exc).__name__}: {exc}") from exc
+    except urllib.error.HTTPError as exc:  # a refused redirect (3xx) lands here too
+        raise ImportFailed(f"could not fetch {url[:100]!r}: HTTP Error {exc.code}: {exc.reason}",
+                           retryable=exc.code in RETRY_STATUSES) from exc
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # URLError is an OSError
+        # Timeouts, resets and dropped connections may pass; a bad URL (ValueError) will not.
+        raise ImportFailed(f"could not fetch {url[:100]!r}: {type(exc).__name__}: {exc}",
+                           retryable=not isinstance(exc, ValueError)) from exc
     if len(data) > limit:
         raise ImportFailed(f"{url[:100]!r}: answer is larger than {limit} bytes")
     return data
@@ -161,11 +184,27 @@ def fetch_json(url: str) -> dict:
     return answer
 
 
+def with_retries(fn, sleep=time.sleep, waits=RETRY_WAITS):
+    """Wrap a fetch function: retry when it raises a retryable ImportFailed, waiting `waits` in turn."""
+    def wrapper(*args):
+        for attempt, wait in enumerate((*waits, None), 1):
+            try:
+                return fn(*args)
+            except ImportFailed as exc:
+                if not exc.retryable or wait is None:
+                    raise
+                print(f"retry {attempt} of {len(waits)} in {wait:g}s: {str(args[0])[:80]}",
+                      file=sys.stderr)
+                sleep(wait)
+    return wrapper
+
+
 # ---------- one source ----------
 def collect(source: str, excluded: set[str], fetch=fetch_json, sleep=time.sleep):
     """(records by gtin14, image URL by gtin14, counts). The counts hold a reason per drop
     and SEEN for every product looked at."""
     host = HOSTS[source]
+    fetch = with_retries(fetch, sleep)
     records: dict[str, dict] = {}
     images: dict[str, str] = {}
     counts: collections.Counter = collections.Counter()
@@ -272,7 +311,9 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
     # 2. Stage the new folders and sources.yaml beside the old ones.
     tally = {"images": 0, "image_failures": 0}
     per_source: dict[str, int] = {}
+    fetch_image = with_retries(fetch_image, sleep, IMAGE_RETRY_WAITS)
     stage = Path(tempfile.mkdtemp(prefix=".import-", dir=base))
+    keep_stage = False
     try:
         for key, (records, image_urls) in collected.items():
             per_source[key] = _stage_source(stage, key, records, image_urls, images,
@@ -288,8 +329,14 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
 
         # 3. Swap. Renames only; undo them if one fails.
         _swap(base, stage, list(per_source))
+    except _RollbackFailed:
+        keep_stage = True
+        print(f"The swap failed and could not be undone. The old data is in {stage / 'old'}",
+              file=sys.stderr)
+        raise
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        if not keep_stage:
+            shutil.rmtree(stage, ignore_errors=True)
 
     return {"seen": seen, "kept": sum(per_source.values()), "dropped": dict(dropped),
             "images": tally["images"], "image_failures": tally["image_failures"],
@@ -308,16 +355,19 @@ def _swap(base: Path, stage: Path, keys: list[str]) -> None:
                 os.rename(live, old / key)
             done.append((key, had))
             os.rename(stage / key, live)
-    except BaseException:
-        for key, had in reversed(done):
-            live = base / key
-            if os.path.lexists(live):
-                if live.is_dir() and not live.is_symlink():
-                    shutil.rmtree(live)
-                else:
-                    live.unlink()
-            if had:
-                os.rename(old / key, live)
+    except BaseException as exc:
+        try:
+            for key, had in reversed(done):
+                live = base / key
+                if os.path.lexists(live):
+                    if live.is_dir() and not live.is_symlink():
+                        shutil.rmtree(live)
+                    else:
+                        live.unlink()
+                if had:
+                    os.rename(old / key, live)
+        except Exception as undo:
+            raise _RollbackFailed(f"rollback failed: {undo}") from exc
         raise
 
 

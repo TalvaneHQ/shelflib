@@ -361,3 +361,111 @@ def test_fetch_caps_size_and_parses(monkeypatch):
 def test_redirects_refused():
     handler = import_off._NoRedirect()
     assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.example/") is None
+
+
+# ---------- retries ----------
+def flaky(answers, failures, retryable=True):
+    """make_fetch, but the first `failures` calls raise."""
+    inner = make_fetch(answers)
+    state = {"calls": 0}
+
+    def fetch(url):
+        state["calls"] += 1
+        if state["calls"] <= failures:
+            raise ImportFailed("HTTP Error 503", retryable=retryable)
+        return inner(url)
+    fetch.state = state
+    return fetch
+
+
+def test_retry_then_success(repo):
+    fetch = flaky({(FOOD, "nigeria", 1): [prod()]}, 2)
+    sleeps = []
+    result = run(repo, fetch=fetch, fetch_image=no_image, sleep=sleeps.append, today="2026-12-03")
+    assert result["kept"] == 1
+    assert sleeps[:2] == [10.0, 30.0]
+    assert validate_external(repo, set())[0] == []
+
+
+def test_retries_give_up_and_leave_files_alone(repo, capsys):
+    seed_existing(repo)
+    before = snapshot(repo)
+    fetch = flaky({}, 99)
+    sleeps = []
+    with pytest.raises(ImportFailed):
+        run(repo, fetch=fetch, fetch_image=no_image, sleep=sleeps.append)
+    assert fetch.state["calls"] == 5
+    assert sleeps == [10.0, 30.0, 60.0, 120.0]
+    assert snapshot(repo) == before
+    assert capsys.readouterr().err.count("retry ") == 4
+
+
+def test_non_retryable_not_retried(repo):
+    fetch = flaky({}, 99, retryable=False)
+    with pytest.raises(ImportFailed):
+        run(repo, fetch=fetch, fetch_image=no_image, sleep=no_sleep)
+    assert fetch.state["calls"] == 1
+
+
+def test_image_retried_once_then_failure(repo):
+    calls, sleeps = [], []
+
+    def fetch_image(url, limit):
+        calls.append(url)
+        raise ImportFailed("HTTP Error 503", retryable=True)
+    result = run(repo, fetch=make_fetch({(FOOD, "nigeria", 1): [prod(image_front_url=IMG)]}),
+                 fetch_image=fetch_image, sleep=sleeps.append, today="2026-12-03")
+    assert len(calls) == 2 and 5.0 in sleeps
+    assert result["image_failures"] == 1 and result["kept"] == 1
+
+
+def test_get_marks_retryable(monkeypatch):
+    import urllib.error
+
+    def failing(exc):
+        def opener(request, timeout):
+            raise exc
+        return opener
+    cases = [(urllib.error.HTTPError("u", 503, "busy", {}, None), True),
+             (urllib.error.HTTPError("u", 429, "slow", {}, None), True),
+             (urllib.error.HTTPError("u", 404, "gone", {}, None), False),
+             (urllib.error.HTTPError("u", 302, "moved", {}, None), False),
+             (TimeoutError("t"), True), (ConnectionResetError("r"), True),
+             (urllib.error.URLError("dns"), True)]
+    for exc, retryable in cases:
+        monkeypatch.setattr(import_off, "_open", failing(exc))
+        with pytest.raises(ImportFailed) as info:
+            import_off.fetch_json("https://world.openfoodfacts.org/x")
+        assert info.value.retryable is retryable, exc
+    monkeypatch.setattr(import_off, "_open", lambda r, t: FakeResponse(b"nope"))
+    with pytest.raises(ImportFailed) as info:
+        import_off.fetch_json("https://world.openfoodfacts.org/x")
+    assert not info.value.retryable
+    with pytest.raises(ImportFailed) as info:
+        import_off.fetch_json("https://example.org/x")
+    assert not info.value.retryable
+
+
+def test_opener_ignores_proxies():
+    import urllib.request
+    # The default opener adds a ProxyHandler that reads environment variables; ours has none.
+    assert not any(isinstance(h, urllib.request.ProxyHandler) for h in import_off._OPENER.handlers)
+
+
+def test_failed_rollback_keeps_staging(repo, monkeypatch, capsys):
+    seed_existing(repo)
+    real = import_off.os.rename
+    state = {"n": 0}
+
+    def rename(a, b):
+        state["n"] += 1
+        if state["n"] == 2:  # the first move into place fails...
+            raise OSError("fail")
+        if state["n"] >= 3:  # ...and so does the undo
+            raise OSError("undo fail")
+        return real(a, b)
+    monkeypatch.setattr(import_off.os, "rename", rename)
+    with pytest.raises(import_off._RollbackFailed):
+        do_run(repo, {(FOOD, "nigeria", 1): [prod()]})
+    stages = [p for p in (repo / "external").iterdir() if p.name.startswith(".import-")]
+    assert len(stages) == 1 and str(stages[0]) in capsys.readouterr().err
