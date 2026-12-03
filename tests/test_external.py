@@ -15,7 +15,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-from common import clean_text, parse_size  # noqa: E402
+from common import clean_text, parse_size, text_problems  # noqa: E402
+from extfixture import clean_external  # noqa: E402
 from build import build  # noqa: E402
 from external import validate_external  # noqa: E402
 from validate import validate_all, validate_repo  # noqa: E402
@@ -29,8 +30,9 @@ BASE = {
 
 @pytest.fixture()
 def repo(tmp_path: Path) -> Path:
-    for name in ("schema", "site", "external"):
+    for name in ("schema", "site"):
         shutil.copytree(ROOT / name, tmp_path / name)
+    clean_external(tmp_path)
     shutil.copy(ROOT / "shelflib.toml", tmp_path / "shelflib.toml")
     (tmp_path / "data" / "products").mkdir(parents=True)
     (tmp_path / "data" / "images").mkdir()
@@ -101,6 +103,11 @@ def test_clean_text():
     assert clean_text(" =<b>Milo</b>​ ") == "bMilo/b"
     assert clean_text(5) is None
     assert len(clean_text("x" * 500, 40)) == 40
+
+
+def test_clean_text_cut_leaves_no_trailing_space():
+    out = clean_text("word " * 20, 10)
+    assert out == "word word" and not text_problems(out)
 
 
 def test_parse_size():
@@ -336,7 +343,8 @@ def test_published_record_shape(repo):
     assert out["image"] == {
         "urls": {"thumb": f"{base}/images/external/00000040822938-thumb.webp",
                  "medium": f"{base}/images/external/00000040822938-medium.webp"},
-        "license": "CC-BY-SA-3.0", "credit": "Open Food Facts contributors",
+        "license": "CC-BY-SA-3.0", "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+        "credit": "Open Food Facts contributors",
         "changes": "Resized and re-encoded."}
     # Optional keys are left out when unknown.
     api2 = built_again(repo, SECOND)
@@ -429,3 +437,11 @@ def test_build_strips_image_metadata(repo):
         with Image.open(p) as im:
             assert not im.getexif()
             assert "exif" not in im.info and "xmp" not in im.info and "icc_profile" not in im.info
+
+
+def test_slug_external_is_reserved(repo):
+    (repo / "data" / "products" / "external.yaml").write_text(
+        "name: Test Product\ncategory: snacks\nbarcodes: ['40822938']\nsold_in: [NG]\n"
+        "description: A plain description.\nimages: []\n")
+    errors = validate_repo(repo)[0]
+    assert any("'external' is reserved" in e for e in errors), errors

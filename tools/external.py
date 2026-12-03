@@ -337,6 +337,7 @@ def _published(rec: dict, src: dict, base: str, urls: dict | None) -> dict:
     })
     if urls:
         out["image"] = {"urls": urls, "license": src["image_license"],
+                        "license_url": src["image_license_url"],
                         "credit": f"{src['name']} contributors", "changes": "Resized and re-encoded."}
     return out
 

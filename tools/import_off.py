@@ -4,7 +4,8 @@ Run by hand: python tools/import_off.py [repo_root] [--no-images]
 
 This is the only code in the repository that uses the network. Everything it gets is
 untrusted: every record is cleaned and checked before it is written, and external/<source>/
-is replaced in full (staged beside it, then swapped in) or not touched at all.
+is replaced in full (staged beside it, then swapped in) or not touched at all. A source that
+cannot be fetched keeps its folder as it was; the others are still imported.
 """
 from __future__ import annotations
 
@@ -55,20 +56,25 @@ _CODE_RE = re.compile(r"[0-9]{8}|[0-9]{12,14}", re.ASCII)
 _IMAGE_RE = re.compile(r"https://([a-z0-9.-]+)/[A-Za-z0-9/._-]+\.(?:jpg|jpeg|png|webp)")
 
 
-RETRY_WAITS = (10.0, 30.0, 60.0, 120.0)  # seconds to wait before each further attempt
+RETRY_WAITS = (10.0, 60.0)  # seconds to wait before each further attempt
 IMAGE_RETRY_WAITS = (5.0,)
-RETRY_STATUSES = (429, 500, 502, 503, 504)
+RETRY_STATUSES = (429, 502, 503, 504)
+MAX_RETRY_AFTER = 300.0  # longest wait a Retry-After header can ask for
+BULK_NOTICE = "freely downloaded"  # the 503 page that tells anonymous clients to use the bulk download
+BULK_MESSAGE = "the source is limiting anonymous requests; use its bulk download"
 
 
 class ImportFailed(Exception):
     """The run cannot continue. Nothing under external/ has been changed.
 
     retryable is True for failures that may pass by themselves (busy server, dropped connection).
+    retry_after is the number of seconds the server asked us to wait, if it said.
     """
 
-    def __init__(self, message: str = "", retryable: bool = False):
+    def __init__(self, message: str = "", retryable: bool = False, retry_after: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        self.retry_after = retry_after
 
 
 class _RollbackFailed(RuntimeError):
@@ -95,6 +101,11 @@ def _optional_text(value, limit: int) -> str | None:
     return text if text and not text_problems(text) else None
 
 
+def _name_ok(name: str | None) -> bool:
+    return (name is not None and len(name) >= 2 and not text_problems(name)
+            and not all(c.isdigit() or c == " " for c in name) and parse_size(name) is None)
+
+
 def to_record(raw, source: str, excluded: set[str]) -> tuple[dict | None, str | None]:
     """A stored record (without image) or None and the reason it was dropped."""
     if not isinstance(raw, dict):
@@ -104,11 +115,9 @@ def to_record(raw, source: str, excluded: set[str]) -> tuple[dict | None, str | 
         return None, "bad barcode"
     if gtin14(code) in excluded:
         return None, "excluded"
-    name = clean_text(raw.get("product_name_en"), 100)
+    name = next((n for n in (clean_text(raw.get(f), 100) for f in ("product_name_en", "product_name"))
+                 if _name_ok(n)), None)
     if name is None:
-        name = clean_text(raw.get("product_name"), 100)
-    if (name is None or len(name) < 2 or text_problems(name)
-            or all(c.isdigit() or c == " " for c in name) or parse_size(name) is not None):
         return None, "no usable name"
     tags = raw.get("countries_tags")
     tags = tags if isinstance(tags, list) else []
@@ -158,8 +167,11 @@ def _get(url: str, limit: int) -> bytes:
     except ImportFailed:
         raise
     except urllib.error.HTTPError as exc:  # a refused redirect (3xx) lands here too
+        if exc.code == 503 and BULK_NOTICE in _error_body(exc):
+            raise ImportFailed(BULK_MESSAGE) from exc
         raise ImportFailed(f"could not fetch {url[:100]!r}: HTTP Error {exc.code}: {exc.reason}",
-                           retryable=exc.code in RETRY_STATUSES) from exc
+                           retryable=exc.code in RETRY_STATUSES,
+                           retry_after=_retry_after(exc)) from exc
     except (OSError, ValueError, http.client.HTTPException) as exc:  # URLError is an OSError
         # Timeouts, resets and dropped connections may pass; a bad URL (ValueError) will not.
         raise ImportFailed(f"could not fetch {url[:100]!r}: {type(exc).__name__}: {exc}",
@@ -167,6 +179,23 @@ def _get(url: str, limit: int) -> bytes:
     if len(data) > limit:
         raise ImportFailed(f"{url[:100]!r}: answer is larger than {limit} bytes")
     return data
+
+
+def _error_body(exc: urllib.error.HTTPError) -> str:
+    try:
+        return exc.read(20000).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - no readable body
+        return ""
+
+
+def _retry_after(exc: urllib.error.HTTPError) -> float | None:
+    """The Retry-After header as seconds, when it is a plain non-negative number."""
+    try:
+        value = exc.headers.get("Retry-After") if exc.headers is not None else None
+        seconds = float(value.strip()) if isinstance(value, str) else None
+    except (ValueError, AttributeError):
+        return None
+    return seconds if seconds is not None and 0 <= seconds < float("inf") else None
 
 
 def fetch_bytes(url: str, limit: int) -> bytes:
@@ -193,6 +222,8 @@ def with_retries(fn, sleep=time.sleep, waits=RETRY_WAITS):
             except ImportFailed as exc:
                 if not exc.retryable or wait is None:
                     raise
+                if exc.retry_after is not None:
+                    wait = min(exc.retry_after, MAX_RETRY_AFTER)
                 print(f"retry {attempt} of {len(waits)} in {wait:g}s: {str(args[0])[:80]}",
                       file=sys.stderr)
                 sleep(wait)
@@ -290,23 +321,44 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
         raise ImportFailed(f"external/sources.yaml has no entry for: {', '.join(missing)}")
     excluded = load_excluded(root)
 
-    # 1. Fetch everything. Any failure here leaves external/ untouched.
-    collected: dict[str, tuple[dict, dict]] = {}
+    # 1. Fetch each source. A source that fails is kept as it is; the others go on.
+    fetched: dict[str, tuple[dict, dict]] = {}
+    failed: dict[str, str] = {}
     seen = 0
     dropped: collections.Counter = collections.Counter()
-    claimed: set[str] = set()
     for n, key in enumerate(HOSTS):
         if n:
             sleep(SEARCH_GAP_SECONDS)
-        records, image_urls, counts = collect(key, excluded, fetch, sleep)
+        try:
+            records, image_urls, counts = collect(key, excluded, fetch, sleep)
+        except ImportFailed as exc:
+            failed[key] = str(exc)
+            continue
         seen += counts.pop(SEEN, 0)
         dropped.update(counts)
-        for gtin in [g for g in records if g in claimed]:
+        fetched[key] = (records, image_urls)
+
+    # Keep a barcode in one source only, in the order of HOSTS, counting the kept sources too.
+    kept_codes = {key: _stored_gtins(base / key) for key in failed}
+    collected: dict[str, tuple[dict, dict]] = {}
+    claimed: set[str] = set()
+    for n, key in enumerate(HOSTS):
+        if key in failed:
+            claimed |= kept_codes[key]
+            continue
+        records, image_urls = fetched[key]
+        later_kept: set[str] = set().union(*(kept_codes[k] for k in list(HOSTS)[n + 1:] if k in failed))
+        for gtin in [g for g in records if g in claimed or g in later_kept]:
             del records[gtin]
             image_urls.pop(gtin, None)
-            dropped["already in an earlier source"] += 1
+            dropped["already in an earlier source" if gtin in claimed
+                    else "already in a source that was not refreshed"] += 1
         claimed.update(records)
         collected[key] = (records, image_urls)
+
+    if not collected:  # every source failed: nothing changes
+        return {"seen": seen, "kept": 0, "dropped": dict(dropped), "images": 0, "image_failures": 0,
+                "per_source": {}, "failed": failed}
 
     # 2. Stage the new folders and sources.yaml beside the old ones.
     tally = {"images": 0, "image_failures": 0}
@@ -340,7 +392,23 @@ def run(root: Path, images: bool = True, fetch=fetch_json, fetch_image=fetch_byt
 
     return {"seen": seen, "kept": sum(per_source.values()), "dropped": dict(dropped),
             "images": tally["images"], "image_failures": tally["image_failures"],
-            "per_source": per_source}
+            "per_source": per_source, "failed": failed}
+
+
+def _stored_gtins(folder: Path) -> set[str]:
+    """The gtin14 of every record already in a source folder. Unreadable lines are skipped."""
+    out: set[str] = set()
+    path = folder / "products.jsonl"
+    if not path.is_file() or path.is_symlink():
+        return out
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            gtin = json.loads(line).get("gtin14")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(gtin, str):
+            out.add(gtin)
+    return out
 
 
 def _swap(base: Path, stage: Path, keys: list[str]) -> None:
@@ -383,13 +451,18 @@ def main(argv: list[str]) -> int:
     except ImportFailed as exc:
         print(f"Import failed, nothing was changed: {exc}", file=sys.stderr)
         return 1
+    failed = result["failed"]
+    if failed and not result["per_source"]:
+        print("Every source failed, nothing was changed.", file=sys.stderr)
     print(f"seen {result['seen']}, kept {result['kept']}, "
           f"photos {result['images']} (failed {result['image_failures']})")
     for key, n in result["per_source"].items():
         print(f"  {key}: {n}")
     for reason, n in sorted(result["dropped"].items()):
         print(f"  dropped {n}: {reason}")
-    return 0
+    for key, message in failed.items():
+        print(f"  FAILED {key} (kept as it was): {message}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

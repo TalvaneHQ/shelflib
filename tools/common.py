@@ -158,7 +158,7 @@ def clean_text(value, limit: int = 160) -> str | None:
     text = "".join(" " if unicodedata.category(c) in ("Cc", "Cf", "Co", "Cs") else c for c in text)
     text = re.sub(r"[<>]", "", text)
     text = " ".join(text.split()).lstrip("=+-@ ")
-    return text[:limit] or None
+    return text[:limit].rstrip() or None
 
 
 _SIZE_RE = re.compile(r"([0-9]+(?:[.,][0-9]+)?) ?(g|kg|ml|cl|l)", re.IGNORECASE)

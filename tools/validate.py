@@ -164,6 +164,10 @@ def validate_repo(root: Path = ROOT) -> tuple[list[str], list[str], dict]:
         if not SLUG_RE.match(slug) or len(slug) > 60:
             errors.append(f"{rel}: file name must be lowercase-words-with-dashes, max 60 characters")
             continue
+        if slug == "external":
+            errors.append(f"{rel}: the slug 'external' is reserved: its images would go into "
+                          "images/external/, where the imported photos are published")
+            continue
         if path.stat().st_size > MAX_RECORD_BYTES:
             errors.append(f"{rel}: file is larger than {MAX_RECORD_BYTES} bytes")
             continue

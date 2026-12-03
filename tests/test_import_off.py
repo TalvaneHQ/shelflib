@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import import_off  # noqa: E402
+from extfixture import clean_external  # noqa: E402
 from external import validate_external  # noqa: E402
 from import_off import ImportFailed, collect, image_url_of, run, to_record  # noqa: E402
 
@@ -56,7 +57,7 @@ BEAUTY = "world.openbeautyfacts.org"
 
 @pytest.fixture()
 def repo(tmp_path: Path) -> Path:
-    shutil.copytree(ROOT / "external", tmp_path / "external")
+    clean_external(tmp_path)
     return tmp_path
 
 
@@ -86,6 +87,13 @@ def test_to_record_good():
         "gtin14": "00000040822938", "code": "40822938", "name": "Fanta 0,5", "brand": "Fanta",
         "quantity": "500 ml", "size": {"amount": 500, "unit": "ml"}, "sold_in": ["NG"],
         "source": "openfoodfacts"}, None)
+
+
+@pytest.mark.parametrize("bad", ["75cl", "12345", "x", "{{7*7}}"])
+def test_product_name_used_when_english_name_fails_checks(bad):
+    rec, _ = to_record({**GOOD, "product_name": "Bottled water", "product_name_en": bad},
+                       "openfoodfacts", set())
+    assert rec["name"] == "Bottled water"
 
 
 def test_english_name_preferred():
@@ -206,7 +214,7 @@ def test_run_writes_sorted_jsonl_and_counts(repo):
                                       prod("4082293X", "Bad"), "junk"]}
     result = do_run(repo, answers)
     assert result == {"seen": 4, "kept": 2, "dropped": {"bad barcode": 1, "not a product object": 1},
-                      "images": 0, "image_failures": 0,
+                      "images": 0, "image_failures": 0, "failed": {},
                       "per_source": {"openfoodfacts": 2, "openbeautyfacts": 0, "openproductsfacts": 0}}
     assert [r["code"] for r in lines(repo)] == ["40822938", "5449000000996"]
     errors, _, records = validate_external(repo, set())
@@ -258,11 +266,12 @@ def test_run_network_failure_leaves_files_alone(repo):
     before = snapshot(repo)
     answers = {(FOOD, "nigeria", 1): [prod() for _ in range(100)],
                (FOOD, "nigeria", 2): ImportFailed("boom")}
-    with pytest.raises(ImportFailed):
-        do_run(repo, answers)
-    assert snapshot(repo) == before
-    assert sorted(p.name for p in (repo / "external").iterdir()) == sorted(
-        ["LICENSE.md", "exclude.yaml", "sources.yaml", "openfoodfacts"])
+    result = do_run(repo, answers)
+    assert set(result["failed"]) == {"openfoodfacts"} and "boom" in result["failed"]["openfoodfacts"]
+    after = snapshot(repo)
+    food = lambda snap: {p: b for p, b in snap.items() if "/openfoodfacts/" in p}  # noqa: E731
+    assert food(after) == food(before) and len(food(before)) == 2
+    assert not [p for p in (repo / "external").iterdir() if p.name.startswith(".")]
 
 
 def test_run_unexpected_error_while_writing_leaves_files_alone(repo, monkeypatch):
@@ -383,7 +392,7 @@ def test_retry_then_success(repo):
     sleeps = []
     result = run(repo, fetch=fetch, fetch_image=no_image, sleep=sleeps.append, today="2026-12-03")
     assert result["kept"] == 1
-    assert sleeps[:2] == [10.0, 30.0]
+    assert sleeps[:2] == [10.0, 60.0]
     assert validate_external(repo, set())[0] == []
 
 
@@ -392,19 +401,18 @@ def test_retries_give_up_and_leave_files_alone(repo, capsys):
     before = snapshot(repo)
     fetch = flaky({}, 99)
     sleeps = []
-    with pytest.raises(ImportFailed):
-        run(repo, fetch=fetch, fetch_image=no_image, sleep=sleeps.append)
-    assert fetch.state["calls"] == 5
-    assert sleeps == [10.0, 30.0, 60.0, 120.0]
+    result = run(repo, fetch=fetch, fetch_image=no_image, sleep=sleeps.append)
+    assert set(result["failed"]) == set(import_off.HOSTS) and result["per_source"] == {}
+    assert fetch.state["calls"] == 9  # 3 attempts for each of the 3 sources
+    assert sleeps.count(10.0) == 3 and sleeps.count(60.0) == 3
     assert snapshot(repo) == before
-    assert capsys.readouterr().err.count("retry ") == 4
+    assert capsys.readouterr().err.count("retry ") == 6
 
 
 def test_non_retryable_not_retried(repo):
     fetch = flaky({}, 99, retryable=False)
-    with pytest.raises(ImportFailed):
-        run(repo, fetch=fetch, fetch_image=no_image, sleep=no_sleep)
-    assert fetch.state["calls"] == 1
+    run(repo, fetch=fetch, fetch_image=no_image, sleep=no_sleep)
+    assert fetch.state["calls"] == 3  # once per source
 
 
 def test_image_retried_once_then_failure(repo):
@@ -428,6 +436,7 @@ def test_get_marks_retryable(monkeypatch):
         return opener
     cases = [(urllib.error.HTTPError("u", 503, "busy", {}, None), True),
              (urllib.error.HTTPError("u", 429, "slow", {}, None), True),
+             (urllib.error.HTTPError("u", 500, "broken", {}, None), False),
              (urllib.error.HTTPError("u", 404, "gone", {}, None), False),
              (urllib.error.HTTPError("u", 302, "moved", {}, None), False),
              (TimeoutError("t"), True), (ConnectionResetError("r"), True),
@@ -469,3 +478,140 @@ def test_failed_rollback_keeps_staging(repo, monkeypatch, capsys):
         do_run(repo, {(FOOD, "nigeria", 1): [prod()]})
     stages = [p for p in (repo / "external").iterdir() if p.name.startswith(".import-")]
     assert len(stages) == 1 and str(stages[0]) in capsys.readouterr().err
+
+
+# ---------- one source failing ----------
+FAIL = ImportFailed("HTTP Error 503: busy", retryable=True)
+OLD_FOOD = {"gtin14": "00000000000017", "code": "00000017", "name": "Old food", "sold_in": ["NG"],
+            "source": "openfoodfacts"}
+
+
+def seed_food(repo: Path, *records: dict) -> None:
+    folder = repo / "external" / "openfoodfacts"
+    folder.mkdir()
+    (folder / "products.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    path = repo / "external" / "sources.yaml"
+    entries = yaml.safe_load(path.read_text())
+    entries[0].update(fetched="2026-01-01", records=len(records))
+    path.write_text(yaml.safe_dump(entries, sort_keys=False, width=1000))
+
+
+def test_failed_source_kept_others_replaced(repo):
+    seed_food(repo, {**OLD_FOOD, "image": "00000000000017.jpg"})
+    (repo / "external" / "openfoodfacts" / "images").mkdir()
+    (repo / "external" / "openfoodfacts" / "images" / "00000000000017.jpg").write_bytes(jpeg())
+    old = {p: b for p, b in snapshot(repo).items() if "openfoodfacts/" in p}
+    old_entry = yaml.safe_load((repo / "external" / "sources.yaml").read_text())[0]
+    answers = {(FOOD, "nigeria", 1): FAIL,
+               (BEAUTY, "nigeria", 1): [prod("40822938", "Cream")]}
+    result = do_run(repo, answers)
+    assert list(result["failed"]) == ["openfoodfacts"] and "503" in result["failed"]["openfoodfacts"]
+    assert result["per_source"] == {"openbeautyfacts": 1, "openproductsfacts": 0}
+    assert {p: b for p, b in snapshot(repo).items() if "openfoodfacts/" in p} == old
+    sources = yaml.safe_load((repo / "external" / "sources.yaml").read_text())
+    assert sources[0] == old_entry
+    assert [(s["fetched"], s["records"]) for s in sources[1:]] == [("2026-12-03", 1), ("2026-12-03", 0)]
+    assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Cream"]
+    assert validate_external(repo, set())[0] == []
+
+
+def test_every_source_failing_changes_nothing(repo):
+    seed_food(repo, OLD_FOOD)
+    before = snapshot(repo)
+    result = do_run(repo, {(h, c, 1): FAIL for h in (FOOD, BEAUTY, "world.openproductsfacts.org")
+                           for c in ("nigeria", "ghana")})
+    assert set(result["failed"]) == set(import_off.HOSTS) and result["kept"] == 0
+    assert snapshot(repo) == before
+
+
+def test_kept_earlier_source_drops_barcode_from_later_one(repo):
+    seed_food(repo, OLD_FOOD)
+    answers = {(FOOD, "nigeria", 1): FAIL,
+               (BEAUTY, "nigeria", 1): [prod("00000017", "Same thing"), prod("40822938", "Cream")]}
+    result = do_run(repo, answers)
+    assert result["dropped"] == {"already in an earlier source": 1}
+    assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Cream"]
+    assert validate_external(repo, set())[0] == []
+
+
+def test_kept_later_source_drops_barcode_from_fresh_earlier_one(repo):
+    folder = repo / "external" / "openbeautyfacts"
+    folder.mkdir()
+    old = {**OLD_FOOD, "source": "openbeautyfacts", "name": "Old beauty"}
+    (folder / "products.jsonl").write_text(json.dumps(old) + "\n")
+    path = repo / "external" / "sources.yaml"
+    entries = yaml.safe_load(path.read_text())
+    entries[1].update(fetched="2026-01-01", records=1)
+    path.write_text(yaml.safe_dump(entries, sort_keys=False, width=1000))
+    answers = {(BEAUTY, "nigeria", 1): FAIL,
+               (FOOD, "nigeria", 1): [prod("00000017", "Same thing"), prod("40822938", "Fanta")]}
+    result = do_run(repo, answers)
+    assert result["dropped"] == {"already in a source that was not refreshed": 1}
+    assert [r["name"] for r in lines(repo)] == ["Fanta"]
+    assert [r["name"] for r in lines(repo, "openbeautyfacts")] == ["Old beauty"]
+    assert validate_external(repo, set())[0] == []
+
+
+def test_cli_exit_code_and_report(repo, monkeypatch, capsys):
+    results = [{"seen": 1, "kept": 1, "dropped": {}, "images": 0, "image_failures": 0,
+                "per_source": {"openbeautyfacts": 1}, "failed": {"openfoodfacts": "the source is busy"}},
+               {"seen": 1, "kept": 1, "dropped": {}, "images": 0, "image_failures": 0,
+                "per_source": {"openbeautyfacts": 1}, "failed": {}}]
+    monkeypatch.setattr(import_off, "run", lambda *a, **k: results.pop(0))
+    assert import_off.main([str(repo)]) == 1
+    assert "openfoodfacts" in capsys.readouterr().err
+    assert import_off.main([str(repo)]) == 0
+
+
+# ---------- retry policy ----------
+def http_error(code, headers=None, body=b""):
+    import urllib.error
+    return urllib.error.HTTPError("https://world.openfoodfacts.org/x", code, "msg", headers or {},
+                                  io.BytesIO(body))
+
+
+def waits_for(monkeypatch, headers, attempts=2):
+    calls = {"n": 0}
+
+    def opener(request, timeout):
+        calls["n"] += 1
+        raise http_error(503, headers)
+    monkeypatch.setattr(import_off, "_open", opener)
+    sleeps = []
+    fetch = import_off.with_retries(import_off.fetch_json, sleeps.append)
+    with pytest.raises(ImportFailed):
+        fetch("https://world.openfoodfacts.org/x")
+    return sleeps, calls["n"]
+
+
+def test_retry_after_replaces_wait(monkeypatch):
+    sleeps, calls = waits_for(monkeypatch, {"Retry-After": "120"})
+    assert sleeps == [120.0, 120.0] and calls == 3
+
+
+def test_retry_after_capped(monkeypatch):
+    assert waits_for(monkeypatch, {"Retry-After": "9999"})[0] == [300.0, 300.0]
+
+
+@pytest.mark.parametrize("value", ["soon", "-5", "Wed, 21 Oct 2026 07:28:00 GMT", "nan"])
+def test_bad_retry_after_ignored(monkeypatch, value):
+    assert waits_for(monkeypatch, {"Retry-After": value})[0] == [10.0, 60.0]
+
+
+def test_bulk_download_notice_not_retried(monkeypatch):
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(1)
+        raise http_error(503, body=b"<html>Anonymous clients are limited. Data can be freely downloaded.</html>")
+    monkeypatch.setattr(import_off, "_open", opener)
+    sleeps = []
+    with pytest.raises(ImportFailed) as info:
+        import_off.with_retries(import_off.fetch_json, sleeps.append)("https://world.openfoodfacts.org/x")
+    assert len(calls) == 1 and sleeps == []
+    assert str(info.value) == "the source is limiting anonymous requests; use its bulk download"
+
+
+def test_plain_503_still_retried(monkeypatch):
+    waits_for(monkeypatch, {})
+    assert import_off.RETRY_WAITS == (10.0, 60.0) and 500 not in import_off.RETRY_STATUSES
