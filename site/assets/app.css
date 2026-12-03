@@ -277,6 +277,12 @@ a.pill:hover { background: var(--accent-soft); color: var(--accent-text); }
 .photo-slot p { color: var(--ink-2); font-size: 15px; max-width: 44ch; }
 .photo-slot strong { display: block; color: var(--ink); font-size: 17px; font-weight: 600; margin-bottom: 4px; }
 .photo-slot .btn { margin-top: 16px; }
+.credits .source { margin-top: 28px; }
+.credits .source h3 { margin-top: 0; }
+.credits .source .facts { margin-top: 8px; }
+.source__links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; }
+.credits__state { color: var(--ink-2); }
+.credits__rule { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); font-weight: 600; }
 .photos { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
 .photos figure img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; background: var(--sunk); display: block; }
 .photos figcaption { font-size: 13px; color: var(--ink-2); margin-top: 6px; }

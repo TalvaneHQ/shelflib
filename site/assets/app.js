@@ -23,7 +23,8 @@
   const UNITS = ["g", "kg", "ml", "cl", "l", "pcs", "sheets", "m"];
   const GTIN_TYPES = { 8: "EAN-8", 12: "UPC-A", 13: "EAN-13", 14: "GTIN-14" };
 
-  const db = { products: [], bySlug: new Map(), byGtin: new Map(), cats: new Map(), repo: REPO_FALLBACK, ready: false };
+  const db = { products: [], bySlug: new Map(), byGtin: new Map(), cats: new Map(), repo: REPO_FALLBACK, ready: false,
+    sources: [], external: [], extByGtin: new Map(), externalState: "loading" };
   const SVG_NS = "http://www.w3.org/2000/svg";
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -243,6 +244,28 @@
     db.ready = true;
   }
 
+  // Imported records sit beside the catalogue and load after it. A failure leaves them empty.
+  async function loadExternal() {
+    try {
+      const get = async (path) => {
+        const res = await fetch(path, { credentials: "omit" });
+        if (!res.ok) throw new Error(path + " " + res.status);
+        return res.json();
+      };
+      const [sources, external] = await Promise.all([get("api/v1/sources.json"), get("api/v1/external/products.json")]);
+      if (!Array.isArray(sources) || !Array.isArray(external)) throw new Error("unexpected shape");
+      db.sources = sources;
+      db.external = external;
+      db.extByGtin = new Map(external.filter((r) => r && r.barcode).map((r) => [r.barcode.gtin14, r]));
+      db.externalState = "ready";
+    } catch (e) {
+      db.sources = []; db.external = []; db.extByGtin = new Map();
+      db.externalState = "failed";
+    }
+    const { path, query } = parseRoute();
+    if (path === "/credits" || path.startsWith("/b/") || path.startsWith("/x/") || query.get("q")) route();
+  }
+
   // ---------- shell: nav, theme, mobile drawer ----------
   function buildNav() {
     const counts = new Map();
@@ -363,6 +386,8 @@
       if (product) { location.replace("#/p/" + product.slug); return; }
       title = unknownBarcode(view, m[1]);
       nav = "/";
+    } else if (path === "/credits") {
+      title = "Credits"; renderCredits(view);
     } else {
       let key = path, arg = null;
       if ((m = /^(\/contribute\/(?:photo|check|barcode))\/([a-z0-9-]+)$/.exec(path))) { key = m[1]; arg = m[2]; }
@@ -386,6 +411,49 @@
     }
     firstRoute = false;
   }
+  // ---------- credits ----------
+  const dateInWords = (iso) => {
+    const d = typeof iso === "string" && /^\d{4}-\d{2}-\d{2}/.test(iso) ? new Date(iso.slice(0, 10) + "T00:00:00Z") : null;
+    if (!d || isNaN(d)) return "";
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+  };
+  const httpsLink = (url, label) => typeof url === "string" && url.startsWith("https://")
+    ? h("a", { href: url, rel: "noopener", text: label }) : null;
+  function renderCredits(view) {
+    const credits = [...new Set(db.products.flatMap((p) => (p.images || []).map((i) => i.credit)).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+    const n = db.products.length;
+    const fact = (label, node) => node ? [h("dt", { text: label }), h("dd", null, node)] : [];
+
+    let imported;
+    if (db.externalState === "loading") imported = h("p", { class: "credits__state", role: "status", text: "Loading the list of sources." });
+    else if (db.externalState === "failed") imported = h("p", { class: "credits__state", text: "The list of sources could not be loaded. Reload the page to try again." });
+    else imported = h("div", null, db.sources.map((s) => {
+      const when = dateInWords(s.fetched);
+      return h("section", { class: "source", "aria-labelledby": "src-" + s.key },
+        h("h3", { id: "src-" + s.key, text: s.name }),
+        h("dl", { class: "facts" },
+          fact("Records", s.records ? s.records.toLocaleString("en-GB") : "Nothing imported yet"),
+          fact("Data licence", s.license_name || s.license),
+          fact("Photo licence", s.image_license),
+          fact("What was taken", s.what),
+          fact("Fetched", when),
+          fact("Checked", "Not checked by ShelfLib")),
+        h("p", { class: "source__links" }, httpsLink(s.url, "Visit " + s.name), httpsLink(s.license_url, "Read the licence")));
+    }));
+
+    view.append(h("div", { class: "page page--doc credits" },
+      h("h1", { text: "Credits" }),
+      h("p", { class: "lead", text: "Where the records on ShelfLib come from, and what you may do with them." }),
+      h("h2", { text: "ShelfLib's own catalogue" }),
+      h("p", null, h("strong", { text: n }), " products, added by contributors. CC0: use freely, no credit needed."),
+      h("p", { text: credits.length ? "Photos by " + credits.join(", ") + "." : "There are no photos yet." }),
+      h("h2", { text: "Imported records" }),
+      h("p", { text: "These come from other open projects. They keep their own licence and nobody at ShelfLib has checked them." }),
+      imported,
+      h("p", { class: "credits__rule", text: "If you show or keep an imported record, show its attribution line." })));
+  }
+
   function notFound(view, message, suggestion) {
     view.append(h("div", { class: "page" },
       h("div", { class: "empty" },
@@ -1174,6 +1242,7 @@
     ["Check a record", "Contribute", "#/contribute/check"],
     ["Quickstart", "Developers", "#/docs/quickstart"],
     ["API reference", "Developers", "#/docs/api"],
+    ["Credits", "About", "#/credits"],
   ];
   function initPalette() {
     const dialog = $("#palette"), input = $("#palette-input"), list = $("#palette-list");
@@ -1257,8 +1326,12 @@
     $("#qs-barcode").textContent =
       "const digits = scanned.replace(/\\D/g, \"\");     // keep digits only\n" +
       `const res = await fetch(\`${base}api/v1/barcodes/\${digits}.json\`);\n` +
-      "const product = res.ok ? await res.json() : null; // null: not in ShelfLib yet\n" +
-      "// product.name, product.size, product.images[0]?.urls.thumb";
+      "let product = res.ok ? await res.json() : null;   // null: not in ShelfLib yet\n" +
+      "// product.name, product.size, product.images[0]?.urls.thumb\n\n" +
+      "// Not there? Try the imported records. Show them as a suggestion, with their attribution.\n" +
+      `const alt = product ? null : await fetch(\`${base}api/v1/external/barcodes/\${digits}.json\`);\n` +
+      "const imported = alt && alt.ok ? await alt.json() : null;\n" +
+      "// imported.name, imported.attribution, imported.checked (always false)";
     $("#qs-fetch").textContent =
       `const res = await fetch("${base}api/v1/search-index.json");\n` +
       "const index = await res.json();          // load once, then keep it\n\n" +
@@ -1335,6 +1408,7 @@
       window.addEventListener("hashchange", route);
     }
     route();
+    loadExternal();
   }
   initTheme();
   initDrawer();

@@ -78,8 +78,12 @@
         <li><a class="nav__item" href="#/docs/quickstart" data-nav="/docs/quickstart"><span>Quickstart</span></a></li>
         <li><a class="nav__item" href="#/docs/api" data-nav="/docs/api"><span>API reference</span></a></li>
       </ul>
+      <h2 class="nav__group">About</h2>
+      <ul class="nav__list">
+        <li><a class="nav__item" href="#/credits" data-nav="/credits"><span>Credits</span></a></li>
+      </ul>
     </nav>
-    <p class="side__foot">Data CC0. Code MIT.<br>An open source project by Talvane.<br>Sister of <a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a>.</p>
+    <p class="side__foot">Catalogue CC0. Imported records keep their source's licence. Code MIT. <a href="#/credits">Credits</a><br>An open source project by Talvane.<br>Sister of <a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a>.</p>
   </aside>
 
   <main class="main" id="main" tabindex="-1">
@@ -546,6 +550,10 @@ const hit = lookup(scanned) ?? (await lookupOnline(scanned));
             <tr><td><a href="api/v1/products.json"><code>api/v1/products.json</code></a></td><td>Every record in full.</td></tr>
             <tr><td><a href="api/v1/products/indomie-instant-noodles-chicken-70g.json"><code>api/v1/products/&lt;slug&gt;.json</code></a></td><td>One record.</td></tr>
             <tr><td><a href="api/v1/categories.json"><code>api/v1/categories.json</code></a></td><td>Departments, with the aisle group each belongs to.</td></tr>
+            <tr><td><a href="api/v1/sources.json"><code>api/v1/sources.json</code></a></td><td>The sources of imported records, each with its licence, attribution line, fetch date and record count.</td></tr>
+            <tr><td><a href="api/v1/external/products.json"><code>api/v1/external/products.json</code></a></td><td>Every imported record in full. Not ShelfLib data: see Licence.</td></tr>
+            <tr><td><a href="api/v1/external/search-index.json"><code>api/v1/external/search-index.json</code></a></td><td>Names, brands, sizes, barcodes and thumbnails of imported records, for a picker.</td></tr>
+            <tr><td><code>api/v1/external/barcodes/&lt;digits&gt;.json</code></td><td>The imported record with this barcode, under the same scanner forms as above.</td></tr>
             <tr><td><a href="api/v1/meta.json"><code>api/v1/meta.json</code></a></td><td>Version, product and barcode counts, build time and licence.</td></tr>
           </tbody>
         </table>
@@ -572,6 +580,25 @@ const hit = lookup(scanned) ?? (await lookupOnline(scanned));
         </table>
       </div>
 
+      <h2>Imported records</h2>
+      <p>To look up a scanned barcode, fetch <code>barcodes/&lt;digits&gt;.json</code> first. If that returns 404, fetch <code>external/barcodes/&lt;digits&gt;.json</code>. A barcode that is in the catalogue is never in the imported set.</p>
+      <p>Imported records are not checked by ShelfLib. Show them as a suggestion for the shopkeeper to confirm, and show the attribution line.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Field</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>barcode</code></td><td><code>{ code, type, gtin14 }</code>, as in a catalogue record.</td></tr>
+            <tr><td><code>name</code>, <code>brand</code>, <code>quantity</code></td><td>As the source gave them. <code>brand</code> and <code>quantity</code> are optional.</td></tr>
+            <tr><td><code>size</code></td><td><code>{ amount, unit }</code>, when the quantity could be read.</td></tr>
+            <tr><td><code>sold_in</code></td><td><code>NG</code> and <code>GH</code> only.</td></tr>
+            <tr><td><code>checked</code></td><td>Always <code>false</code>: nobody at ShelfLib has compared it with a pack.</td></tr>
+            <tr><td><code>source</code>, <code>source_url</code></td><td>The source's name and the page of this record there.</td></tr>
+            <tr><td><code>license</code>, <code>attribution</code></td><td>The data licence id and the line to show beside the record.</td></tr>
+            <tr><td><code>image</code></td><td>Optional. <code>urls</code> (thumb, medium), <code>license</code>, <code>credit</code> and <code>changes</code>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
       <h2>Barcodes</h2>
       <p>Every barcode is checked before it is accepted: digits only, a real length (8, 12, 13 or 14), a correct check digit, never on two products, and never a shop's own in-store label (those start with 2). One record is one size, so each barcode points at exactly one pack.</p>
 
@@ -579,12 +606,13 @@ const hit = lookup(scanned) ?? (await lookupOnline(scanned));
       <p>Records never contain HTML, links, template syntax or spreadsheet formulas; the checks refuse them. Still, treat every field as text and let your framework escape it, as you would with any outside data.</p>
 
       <h2 id="licence">Licence</h2>
-      <p>The data is released under CC0 1.0. Images are CC0 or public domain. You can use both in commercial apps without credit. The code is MIT. Results from the optional online lookup are not ShelfLib data and keep their own licence (ODbL).</p>
+      <p>There are two layers. The ShelfLib catalogue (<code>products</code>, <code>barcodes</code>, <code>search-index</code> and the files under them) is released under CC0 1.0. Its images are CC0 or public domain. You can use both in commercial apps without credit. The code is MIT.</p>
+      <p>Imported records, under <code>api/v1/external/</code>, are not ShelfLib data. Each keeps the licence of its source: the Open Database License (ODbL 1.0) for the data and CC BY-SA 3.0 for photos. Show the <code>attribution</code> line with every one you show or keep. Results from the optional online lookup in the packages are under the same terms. <a href="#/credits">Credits</a> lists every source.</p>
     </section>
 
     <footer class="foot">
-      <p>ShelfLib is an open source project by Talvane. Data CC0, code MIT.</p>
-      <p><a id="foot-repo" href="https://github.com/TalvaneHQ/shelflib" rel="noopener">GitHub</a><a href="#/docs/api">API</a><a href="#/contribute">Contribute</a><a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a></p>
+      <p>ShelfLib is an open source project by Talvane. Catalogue CC0. Imported records keep their source's licence. Code MIT.</p>
+      <p><a id="foot-repo" href="https://github.com/TalvaneHQ/shelflib" rel="noopener">GitHub</a><a href="#/docs/api">API</a><a href="#/contribute">Contribute</a><a href="#/credits">Credits</a><a href="https://talvanehq.github.io/choplib/" rel="noopener">ChopLib</a></p>
     </footer>
   </main>
 </div>
